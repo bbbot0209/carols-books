@@ -7,8 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Calendar Plus">
 <meta name="theme-color" content="#f6f1e7">
-<link rel="apple-touch-icon" href="icon.png?v=20261124b">
-<link rel="icon" href="icon.png?v=20261124b">
+<link rel="apple-touch-icon" href="icon.png?v=20261129a">
+<link rel="icon" href="icon.png?v=20261129a">
 <title>Calendar Plus</title>
 <style>
   :root{--bg:#f6f1e7;--card:#fffdf8;--ink:#2b2420;--mute:#7a6f64;--line:#e3d9c9;--acc:#8c3b2e;--acc2:#2f5d50}
@@ -53,6 +53,16 @@
   .empty{text-align:center;color:var(--mute);padding:40px 10px}
   .status{color:var(--mute);font-size:16px;margin:12px 2px}
   .fab{position:fixed;right:18px;bottom:calc(20px + env(safe-area-inset-bottom));width:64px;height:64px;border-radius:50%;border:0;background:var(--acc);color:#fff;font-size:36px;line-height:64px;box-shadow:0 4px 14px rgba(0,0,0,.2);z-index:6}
+  /* week summary: one line per event */
+  #wList{margin-bottom:90px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .wl{display:flex;gap:10px;align-items:baseline;padding:9px 12px 9px 10px;border-left:5px solid var(--c,#999);cursor:pointer;white-space:nowrap;font-size:17px}
+  .wl+.wl{border-top:1px solid #f1ece6}
+  .wl.first:not(:first-child){border-top:2px solid var(--line)}
+  .wl .wd{flex:0 0 84px;font-weight:600}
+  .wl.today .wd{color:var(--acc)}
+  .wl .wt{flex:0 0 76px;color:var(--mute);font-size:16px}
+  .wl .wn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  @media (max-width:400px){.wl{font-size:16px;gap:8px}.wl .wd{flex-basis:74px}.wl .wt{flex-basis:68px;font-size:15px}}
   /* month */
   .mhead{display:flex;align-items:center;gap:8px;margin:6px 0 10px}
   .mhead h2{flex:1;text-align:center;margin:0;font:600 22px Georgia,serif}
@@ -152,6 +162,7 @@
     </div>
     <div class="tabs" id="viewTabs">
       <button data-v="list" class="on">List</button>
+      <button data-v="week">Week</button>
       <button data-v="month">Month</button>
     </div>
     <input class="search" id="q" type="search" placeholder="Search all events" autocomplete="off" enterkeyhint="search">
@@ -183,6 +194,11 @@
     <section id="listView">
       <div class="count"><span id="count"></span></div>
       <div id="list"></div>
+    </section>
+    <section id="weekView" hidden>
+      <div class="mhead"><button id="wPrev" aria-label="Previous week">‹</button><h2 id="wTitle"></h2><button id="wNext" aria-label="Next week">›</button></div>
+      <div class="count"><span id="wCount"></span><button id="wToday" hidden>Back to this week</button></div>
+      <div id="wList"></div>
     </section>
     <section id="monthView" hidden>
       <div class="mhead"><button id="mPrev" aria-label="Previous month">‹</button><h2 id="mTitle"></h2><button id="mNext" aria-label="Next month">›</button></div>
@@ -243,8 +259,8 @@
 <div id="printArea"></div>
 <div id="msg"></div>
 
-<script src="config.js?v=20261124b"></script>
-<script src="app.js?v=20261124b"></script>
+<script src="config.js?v=20261129a"></script>
+<script src="app.js?v=20261129a"></script>
 <script src="https://accounts.google.com/gsi/client" async defer onload="window.cpGisReady&&cpGisReady()"></script>
 </body>
 </html>

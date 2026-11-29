@@ -9,7 +9,7 @@ const PROP = 'cpCategory';
 const OTHER = 'Other';
 const LS = { cals: 'cp.cals', cats: 'cp.cats', local: 'cp.localcat', view: 'cp.view' };
 const TOKEN_KEY = 'cp.token';
-const APPV = '20261124b';
+const APPV = '20261129a';
 
 const DEFAULT_CATS = [
   { name: 'Birthdays', color: '#e07b9b', words: ['birthday', 'bday', 'b-day', 'b\'day'] },
@@ -34,7 +34,7 @@ const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const S = {
   token: null, calendars: [], selected: load(LS.cals, null), items: [],
   view: load(LS.view, 'list'), cat: 'all', q: '', range: 'upcoming', sort: 'asc',
-  from: '', to: '', month: null, selDay: null, editing: null, loading: false,
+  from: '', to: '', month: null, week: null, selDay: null, editing: null, loading: false,
 };
 
 /* ---------------- categories ---------------- */
@@ -380,8 +380,47 @@ function renderMonth() {
     $('#mDay').innerHTML = '<div class="day">' + esc(fmtDay(d)) + '</div>' + (evs.length ? evs.map(it => evRow(it, d)).join('') : '<div class="empty">No events</div>');
   } else $('#mDay').innerHTML = '';
 }
+/* week summary: Sun–Sat, one line per event (Carol 11/29) */
+function weekStart() {
+  if (!S.week) { const t = startOfDay(new Date()); S.week = addDays(t, -t.getDay()); }
+  return S.week;
+}
+function weekLabel() {
+  const a = weekStart(), b = addDays(a, 6);
+  const md = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return md(a) + ' – ' + md(b) + ', ' + b.getFullYear();
+}
+function weekItems() {
+  const from = weekStart(), to = addDays(from, 7);
+  return filtered(true).filter(it => (it.end > from || (+it.end === +it.start && it.start >= from)) && it.start < to)
+    .sort((a, b) => (Math.max(a.start, from) - Math.max(b.start, from)) || (b.allDay - a.allDay) || a.title.localeCompare(b.title));
+}
+const fmtWkDay = d => d.toLocaleDateString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric' });
+function renderWeek() {
+  const from = weekStart(), items = weekItems();
+  const thisWk = +from === +addDays(startOfDay(new Date()), -new Date().getDay());
+  $('#wTitle').textContent = weekLabel();
+  $('#wToday').hidden = thisWk;
+  $('#wCount').textContent = S.loading && !S.items.length ? '' : items.length + (items.length === 1 ? ' event' : ' events');
+  if (!items.length) { $('#wList').innerHTML = S.loading ? '' : '<div class="empty">No events this week</div>'; return; }
+  const today = ymd(new Date());
+  let last = '';
+  $('#wList').innerHTML = items.map(it => {
+    const day = it.start < from ? from : startOfDay(it.start), k = ymd(day);
+    const first = k !== last; last = k;
+    return '<div class="wl' + (first ? ' first' : '') + (k === today ? ' today' : '') + '" role="button" tabindex="0" data-key="' + esc(it.key) + '" style="--c:' + catColor(it.cat) + '">' +
+      '<span class="wd">' + (first ? esc(fmtWkDay(day)) : '') + '</span><span class="wt">' + esc(it.allDay ? 'All day' : it.start < from ? 'cont.' : fmtTime(it.start)) + '</span>' +
+      '<span class="wn">' + esc(it.title) + '</span></div>';
+  }).join('');
+}
 function renderPrint() {
   // prints exactly what's filtered: category chip + date range (incl. chosen dates) or the search
+  if (S.view === 'week') {
+    const items = weekItems(), from = weekStart();
+    $('#printArea').innerHTML = '<h1>' + esc((S.cat === 'all' ? 'Week' : S.cat) + ' — ' + weekLabel()) + '</h1><div class="sub">Calendar Plus · ' + items.length + (items.length === 1 ? ' event' : ' events') + ' · printed ' + esc(fmtDay(new Date())) + '</div>' +
+      (items.length ? '<table class="wk">' + items.map(it => '<tr><td class="d">' + esc(fmtWkDay(it.start < from ? from : it.start)) + '</td><td class="d">' + esc(it.allDay ? 'All day' : it.start < from ? 'cont.' : fmtTime(it.start)) + '</td><td>' + esc(it.title) + '</td></tr>').join('') + '</table>' : '<p>No events</p>');
+    return;
+  }
   const items = filtered();
   const oneCat = S.cat !== 'all' && !S.q.trim();
   $('#printArea').innerHTML = '<h1>' + esc(filterLabel()) + '</h1><div class="sub">Calendar Plus · ' + items.length + (items.length === 1 ? ' event' : ' events') + ' · printed ' + esc(fmtDay(new Date())) + '</div>' +
@@ -392,12 +431,13 @@ function render() {
   document.querySelectorAll('#viewTabs button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   $('#listView').hidden = S.view !== 'list';
   $('#monthView').hidden = S.view !== 'month';
+  $('#weekView').hidden = S.view !== 'week';
   $('#rangeBar').hidden = false;
-  $('#range').hidden = $('#sort').hidden = S.view === 'month';
+  $('#range').hidden = $('#sort').hidden = S.view !== 'list';
   $('#customRange').hidden = !(S.range === 'custom' && S.view === 'list');
   renderChips();
   computeOverlaps();
-  if (S.view === 'list') renderList(); else renderMonth();
+  if (S.view === 'list') renderList(); else if (S.view === 'week') renderWeek(); else renderMonth();
   renderPrint();
 }
 
@@ -634,7 +674,7 @@ async function closeSettings() {
 function bind() {
   $('#signinBtn').addEventListener('click', signIn);
   $('#viewTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.view = b.dataset.v; save(LS.view, S.view); render(); });
-  let qT; $('#q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value; if (S.q.trim() && S.view === 'month') { S.view = 'list'; save(LS.view, S.view); document.querySelectorAll('#viewTabs button').forEach(b => b.classList.toggle('on', b.dataset.v === 'list')); } render(); }, 120); });
+  let qT; $('#q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value; if (S.q.trim() && S.view !== 'list') { S.view = 'list'; save(LS.view, S.view); document.querySelectorAll('#viewTabs button').forEach(b => b.classList.toggle('on', b.dataset.v === 'list')); } render(); }, 120); });
   $('#catChips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.cat = b.dataset.cat; render(); });
   $('#range').addEventListener('change', e => {
     S.range = e.target.value; S.sort = S.range === 'past' ? 'desc' : 'asc'; $('#sort').value = S.sort;
@@ -647,14 +687,17 @@ function bind() {
   $('#printBtn').addEventListener('click', () => { renderPrint(); window.print(); });
   $('#mPrev').addEventListener('click', () => { S.month = new Date(S.month.getFullYear(), S.month.getMonth() - 1, 1); render(); });
   $('#mNext').addEventListener('click', () => { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + 1, 1); render(); });
+  $('#wPrev').addEventListener('click', () => { S.week = addDays(weekStart(), -7); render(); });
+  $('#wNext').addEventListener('click', () => { S.week = addDays(weekStart(), 7); render(); });
+  $('#wToday').addEventListener('click', () => { S.week = null; render(); });
   $('#mGrid').addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (!b) return; S.selDay = S.selDay === b.dataset.day ? null : b.dataset.day; render(); });
   document.addEventListener('click', e => {
     if (e.target.closest('a')) return;  // location link opens Maps, not the editor
-    const b = e.target.closest('.ev[data-key]'); if (!b) return;
+    const b = e.target.closest('.ev[data-key], .wl[data-key]'); if (!b) return;
     const it = S.items.find(x => x.key === b.dataset.key); if (it) openEditor(it);
   });
   document.addEventListener('keydown', e => {
-    if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches || !e.target.matches('.ev[data-key]')) return;
+    if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches || !e.target.matches('.ev[data-key], .wl[data-key]')) return;
     e.preventDefault(); e.target.click();
   });
   $('#addBtn').addEventListener('click', () => openEditor(null, S.view === 'month' ? S.selDay : null));
