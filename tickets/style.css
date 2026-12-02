@@ -138,6 +138,8 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
 .show-when { color: var(--ink); font-size: 16px; margin-top: 2px; }
 .show-when.big { font: 500 19px/1.35 var(--serif); }
 .show-where { color: var(--soft); font-size: 16px; }
+.show-addr { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+.show-addr.solo { font-size: 16px; }
 .show-meta { margin-top: 6px; color: var(--soft); font-size: 15px; }
 .owed { color: var(--amber); font-weight: 600; }
 .past .show-card { opacity: .78; }
@@ -423,3 +425,76 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
   .print-sheet table { font-size: 10.5pt; }
   .print-sheet tr { page-break-inside: avoid; }
 }
+
+/* suggestions under show name / theatre */
+.ac { position: relative; }
+.ac > input { width: 100%; }
+.suggest button[data-kind=wiki] .s-name::after,
+.suggest button[data-kind=osm] .s-name::after,
+.suggest button[data-kind=wikivenue] .s-name::after {
+  content: "online"; margin-left: 8px; padding: 1px 6px; border-radius: 6px;
+  background: #ece6dc; color: var(--soft); font: 500 11px/1.5 var(--sans); letter-spacing: .04em; vertical-align: 2px;
+}
+.field select {
+  width: 100%; min-height: 52px; padding: 0 14px; font-size: 18px;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--paper);
+}
+
+/* price levels */
+.levels-edit { display: grid; gap: 8px; }
+.lvl-row { display: grid; grid-template-columns: 7.5em 1fr 44px; gap: 8px; align-items: center; }
+.lvl-row .lvl-label { min-width: 0; }
+.lvl-x { min-height: 44px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--paper); color: var(--soft); font-size: 22px; line-height: 1; }
+.add-level { justify-self: start; margin-top: 2px; }
+.levels { display: flex; flex-wrap: wrap; gap: 8px; }
+.lvl { position: relative; flex: 1 1 calc(33% - 8px); min-width: 92px; }
+.lvl input { position: absolute; opacity: 0; pointer-events: none; }
+.lvl span {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 56px; padding: 4px 8px;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--paper); text-align: center; line-height: 1.2;
+}
+.lvl b { font: 600 18px/1.2 var(--serif); }
+.lvl i { font-style: normal; font-size: 13px; color: var(--soft); }
+.lvl input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
+.lvl input:checked + span i { color: #e9e2d6; }
+.lvl input:focus-visible + span { box-shadow: 0 0 0 3px rgba(123, 45, 59, .3); }
+#otherPrice { margin-top: 8px; }
+.by-price { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; margin: -6px 0 16px; }
+.by-price h3 { margin: 2px 0 4px; font-size: 13px; font-weight: 600; color: var(--soft); letter-spacing: .03em; }
+.by-price ul { list-style: none; margin: 0; padding: 0; }
+.pb-row { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; padding: 6px 0; font-size: 16px; align-items: baseline; }
+.pb-row + .pb-row { border-top: 1px solid var(--line); }
+.pb-n { color: var(--soft); font-size: 15px; }
+.pb-v { text-align: right; font-weight: 600; }
+.pb-v em { display: block; font: 400 13px/1.2 var(--sans); color: var(--amber); }
+
+/* + Add menu */
+.add-wrap { position: relative; display: flex; }
+.add-wrap > .btn { flex: 1; }
+.add-menu {
+  position: absolute; left: 0; top: 100%; z-index: 6; margin-top: 6px; width: min(320px, calc(100vw - 32px));
+  background: var(--paper); border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 12px 30px rgba(50, 30, 15, .18);
+}
+.add-opt { display: grid; gap: 1px; padding: 12px 16px; min-height: 60px; text-decoration: none; border-bottom: 1px solid var(--line); }
+.add-opt:last-child { border-bottom: 0; }
+.add-opt:active, .add-opt:hover { background: var(--claret-wash); }
+.add-opt strong { font: 600 18px/1.25 var(--serif); }
+.add-opt span { color: var(--soft); font-size: 15px; }
+
+/* sale -> waitlist suggestion */
+.sell-band { flex-wrap: wrap; }
+.sell-next { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 15px; color: var(--ink); padding-top: 2px; }
+.sell-next.none-next { color: var(--soft); }
+.next-name { font: 600 16px/1.3 var(--sans); color: var(--claret); background: none; border: 0; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; }
+.sell-next-acts { display: flex; gap: 8px; flex: 1 0 100%; }
+.sell-next-acts .btn { flex: 1; }
+.outside-note { border-top: 1px dashed var(--line-strong); padding: 10px 16px; color: var(--soft); font-size: 15px; }
+.wl-price { color: var(--ink); }
+.wl-match { color: var(--claret); font-size: 15px; }
+.sell-pick button { display: grid; width: 100%; padding: 12px 16px; min-height: 60px; text-align: left; border: 0; background: none; }
+
+/* import preview */
+.imp-totals .stat-v { font-size: 24px; }
+.people.imp li { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 10px 16px; }
+.people.imp.skip .p-name { font: 400 15px/1.35 var(--sans); color: var(--soft); overflow-wrap: anywhere; }

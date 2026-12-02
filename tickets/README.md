@@ -20,7 +20,7 @@ Also: A quick tour of the app · Updating later · Using it with no website at a
 - **Mac:** double-click `show-tickets.zip`. A folder called `show-tickets` appears next to it.
 - **Windows:** right-click `show-tickets.zip`, choose **Extract All…**, then **Extract**.
 
-Open the `show-tickets` folder. Inside are seven files: `index.html`, `app.js`, `style.css`, `icon.png`, `version.txt`, `README.md` and `HOW-TO-PUT-IT-ONLINE.html`.
+Open the `show-tickets` folder. Inside are nine files: `index.html`, `app.js`, `style.css`, `icon.png`, `version.txt`, `xlsx.mini.min.js` (opens Excel files), `LICENSE-xlsx.txt`, `README.md` and `HOW-TO-PUT-IT-ONLINE.html`. You'll upload all of them.
 
 Keep this folder open. You'll drag these files in step 4.
 
@@ -101,11 +101,13 @@ To bring the data back, or to move it to another device: open the app there, tap
 
 ## A quick tour of the app
 
-- **Shows:** tap **Add a show** for each performance (name, date, time, location). **Duplicate** copies a show for another date.
-- **Tickets:** inside a show, tap **Add ticket**. Start typing a name. If that person bought before, tap their name and the email fills in.
-- **Quick taps:** each ticket has Paid, Printed and Handed out buttons. The totals at the top update straight away.
-- **Want to sell:** if someone can't come, open their ticket and tick **Can’t make it, wants to sell**.
-- **Waitlist:** at the bottom of each show. Next to the first person waiting, **Email offer** opens your own email app with a message ready. Nothing is sent until you press Send there. When they reply, tap **Accepted** (they get the ticket that's for sale, or a new one) or **Declined** (the next person moves up).
+- **Shows:** tap **Add a show** for each performance (name, date, time, theatre, address, prices). As you type the name, well-known shows are suggested; tap one to fill in the theatre and address. For a local show, start typing the theatre: theatres you've used before, and theatres on the map, are suggested. You can always type everything yourself. **Duplicate** copies a show for another date.
+- **Prices:** a show can have several prices, such as $45 Balcony and $90 Orchestra. Each ticket picks one, or **Other** for a different amount. The show page totals each price.
+- **Adding people:** inside a show, tap **+ Add** and choose **Buyer**, **Waitlist** or **Wants to sell**. Start typing a name. If that person is already known, tap their name and the email fills in.
+- **Quick taps:** each ticket has Paid, Printed and Given out buttons. New buyers start as Not yet paid and Not yet given out; one tap changes each. The totals at the top update straight away.
+- **Want to sell:** choose **+ Add** → **Wants to sell** and tap whose ticket it is (or **Bought elsewhere** for someone who got their ticket somewhere else). The ticket then shows the next person on the waitlist who wants that price. Tap their name to open an offer email.
+- **Import people:** on **People** (or **More**), tap **Import people** and pick a spreadsheet (Excel or CSV) or a contacts file (vCard, exported from Contacts). You see how many are new before anything is saved.
+- **Waitlist:** at the bottom of each show. Each person can want a set price or **Any price**; a ticket for sale goes to the first person whose price matches. **Email offer** opens your own email app with a message ready. Nothing is sent until you press Send there. When they reply, tap **Accepted** (they get the ticket that's for sale, or a new one) or **Declined** (the next person moves up).
 - **Print list** gives a clean black-and-white list for the door. **Copy unpaid emails** copies the addresses of everyone who still owes, so you can paste them into an email.
 
 ## Updating later
@@ -133,6 +135,7 @@ You can skip GitHub completely. On a computer, double-click `index.html` in the 
 - **The address is spelled wrong.** It's your username, then `.github.io/`, then the repository name: `https://USERNAME.github.io/show-tickets/`
 - **No "Pages" in Settings, or it asks you to upgrade.** The repository is probably Private. In **Settings** → **General**, scroll to the bottom ("Danger Zone"), click **Change visibility**, and make it Public.
 - **The page looks plain, with no colors.** `style.css` didn't get uploaded. Upload it again (step 4).
+- **Excel files won't import.** `xlsx.mini.min.js` didn't get uploaded. Upload it again (step 4). CSV and contacts files work without it.
 - **The app forgot everything.** Make sure it's the same device, the same browser and the same address as before, and that you're not in a Private browsing window. Then restore your latest backup.
 
 Show Tickets keeps everything on your own device. It has no accounts, no ads and no tracking.

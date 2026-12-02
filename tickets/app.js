@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261202a';
+  var VERSION = '20261202b';
   var DAY = 86400000;
   var WAIT_STATUS = { waiting: 'Waiting', offered: 'Offered', accepted: 'Accepted', declined: 'Declined' };
   var app = document.getElementById('app');
@@ -17,21 +17,28 @@
   } catch (e) { storageOk = false; }
 
   function blank() {
-    return { version: 1, shows: [], tickets: [], people: [], waitlist: [], lastBackup: null, lastChange: null, snoozeUntil: null };
+    return { version: 1, shows: [], tickets: [], people: [], waitlist: [], venues: [], lastBackup: null, lastChange: null, snoozeUntil: null };
   }
 
   function normalize(d) {
     var s = blank();
     if (!d || typeof d !== 'object') return s;
     s.shows = Array.isArray(d.shows) ? d.shows.filter(Boolean).map(function (x) {
-      return { id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time), location: str(x.location), created: num(x.created) || Date.now() };
+      return {
+        id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time), theatre: str(x.theatre), location: str(x.location),
+        prices: Array.isArray(x.prices) ? x.prices.filter(Boolean).map(function (p) {
+          return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label) };
+        }) : null,
+        created: num(x.created) || Date.now()
+      };
     }) : [];
     s.tickets = Array.isArray(d.tickets) ? d.tickets.filter(Boolean).map(function (t) {
       return {
         id: str(t.id) || uid(), showId: str(t.showId), personId: str(t.personId),
         first: str(t.first), last: str(t.last), email: str(t.email),
         qty: Math.max(1, Math.round(num(t.qty) || 1)), price: Math.max(0, num(t.price)),
-        paid: !!t.paid, printed: !!t.printed, handed: !!t.handed, sell: !!t.sell,
+        priceId: str(t.priceId), outside: !!t.outside,
+        paid: !!t.paid, printed: !!t.printed, given: !!(t.given || t.handed || t.handedOut), sell: !!t.sell,
         notes: str(t.notes), created: num(t.created) || Date.now()
       };
     }) : [];
@@ -44,9 +51,42 @@
         first: str(w.first), last: str(w.last), email: str(w.email),
         qty: Math.max(1, Math.round(num(w.qty) || 1)), added: str(w.added) || todayStr(),
         status: WAIT_STATUS[w.status] ? w.status : 'waiting', offered: str(w.offered),
+        offerTicket: str(w.offerTicket), priceId: str(w.priceId), wantPrice: w.wantPrice == null || w.wantPrice === '' ? null : Math.max(0, num(w.wantPrice)),
         notes: str(w.notes), created: num(w.created) || Date.now()
       };
     }) : [];
+    // price levels: older data has none, so each show gets one level per distinct ticket price
+    s.shows.forEach(function (x) {
+      var mine = s.tickets.filter(function (t) { return t.showId === x.id; });
+      if (!x.prices) {
+        x.prices = [];
+        mine.forEach(function (t) {
+          if (t.price > 0 && !x.prices.some(function (p) { return p.amount === t.price; })) x.prices.push({ id: uid(), amount: t.price, label: '' });
+        });
+        x.prices.sort(function (a, b) { return a.amount - b.amount; });
+      }
+      mine.forEach(function (t) {
+        var lvl = x.prices.filter(function (p) { return p.id === t.priceId; })[0] ||
+          x.prices.filter(function (p) { return p.amount === t.price; })[0];
+        t.priceId = lvl ? lvl.id : '';
+      });
+      s.waitlist.forEach(function (w) {
+        if (w.showId !== x.id) return;
+        var lvl = x.prices.filter(function (p) { return p.id === w.priceId; })[0];
+        if (!lvl && w.wantPrice != null) lvl = x.prices.filter(function (p) { return p.amount === w.wantPrice; })[0];
+        w.priceId = lvl ? lvl.id : '';
+        if (lvl) w.wantPrice = lvl.amount;
+      });
+    });
+    // remembered theatre -> address pairs (older data has none: rebuilt from shows)
+    var seen = {};
+    s.venues = (Array.isArray(d.venues) ? d.venues : []).filter(function (v) { return v && str(v.name); }).map(function (v) {
+      return { name: str(v.name), location: str(v.location), lat: num(v.lat) || null, lon: num(v.lon) || null, used: num(v.used) || 0 };
+    }).filter(function (v) { var k = v.name.toLowerCase(); if (seen[k]) return false; seen[k] = 1; return true; });
+    s.shows.forEach(function (x) {
+      var k = x.theatre.toLowerCase();
+      if (k && !seen[k]) { seen[k] = 1; s.venues.push({ name: x.theatre, location: x.location, lat: null, lon: null, used: x.created }); }
+    });
     s.lastBackup = num(d.lastBackup) || null;
     s.lastChange = num(d.lastChange) || null;
     s.snoozeUntil = num(d.snoozeUntil) || null;
@@ -103,6 +143,11 @@
   function when(s) {
     return [fmtDate(s.date), fmtTime(s.time)].filter(Boolean).join(' · ');
   }
+  function where(s) { return [s.theatre, s.location].filter(Boolean).join(', '); }
+  function whereHtml(s) {
+    return (s.theatre ? '<div class="show-where">' + h(s.theatre) + '</div>' : '') +
+      (s.location ? '<div class="show-addr' + (s.theatre ? '' : ' solo') + '">' + h(s.location) + '</div>' : '');
+  }
   function todayStr() {
     var d = new Date();
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -122,6 +167,34 @@
   function forSale(showId) {
     return ticketsFor(showId).filter(function (t) { return t.sell; }).sort(function (a, b) { return a.created - b.created; });
   }
+  function priceLevel(s, id) { return s && id ? s.prices.filter(function (p) { return p.id === id; })[0] : null; }
+  function levelText(p) { return money(p.amount) + (p.label ? ' ' + p.label : ''); }
+  // the for-sale tickets a waitlist entry can take: any price, or the same price only
+  function matchingSale(w) {
+    return forSale(w.showId).filter(function (t) { return w.wantPrice == null || t.price === w.wantPrice; });
+  }
+  // For each for-sale ticket (oldest first): the waitlist entry offered it, or the next matching Waiting entry.
+  function saleMatches(showId) {
+    var out = {}, used = {};
+    var sales = forSale(showId), waits = waitFor(showId);
+    sales.forEach(function (t) {
+      var off = waits.filter(function (w) { return w.status === 'offered' && w.offerTicket === t.id; })[0];
+      if (off) { out[t.id] = off; used[off.id] = 1; }
+    });
+    sales.forEach(function (t) {
+      if (out[t.id]) return;
+      var w = waits.filter(function (x) {
+        return x.status === 'waiting' && !used[x.id] && (x.wantPrice == null || x.wantPrice === t.price);
+      })[0];
+      if (w) { out[t.id] = w; used[w.id] = 1; }
+    });
+    return out;
+  }
+  function wantText(w) {
+    if (w.wantPrice == null) return 'Any price';
+    var lvl = priceLevel(findShow(w.showId), w.priceId);
+    return lvl ? levelText(lvl) : money(w.wantPrice);
+  }
   function waitFor(showId) {
     return db.waitlist.filter(function (w) { return w.showId === showId; }).sort(function (a, b) {
       return a.added < b.added ? -1 : a.added > b.added ? 1 : a.created - b.created;
@@ -135,13 +208,14 @@
   }
 
   function totals(list) {
-    var t = { sold: 0, collected: 0, owed: 0, printed: 0, handed: 0, sell: 0, entries: list.length };
+    var t = { sold: 0, collected: 0, owed: 0, printed: 0, given: 0, sell: 0, entries: list.length };
     list.forEach(function (x) {
+      if (x.outside) { t.sell += x.sell ? x.qty : 0; return; } // bought elsewhere, only here to be sold on
       var amt = x.qty * x.price;
       t.sold += x.qty;
       if (x.paid) t.collected += amt; else t.owed += amt;
       if (x.printed) t.printed += x.qty;
-      if (x.handed) t.handed += x.qty;
+      if (x.given) t.given += x.qty;
       if (x.sell) t.sell += x.qty;
     });
     return t;
@@ -239,7 +313,7 @@
       '<span class="stub-d">' + h(s.date ? +s.date.slice(8, 10) : '') + '</span></div>' +
       '<div class="show-body"><div class="show-name">' + h(s.name || 'Untitled show') + '</div>' +
       '<div class="show-when">' + h(when(s) || 'No date yet') + '</div>' +
-      (s.location ? '<div class="show-where">' + h(s.location) + '</div>' : '') +
+      whereHtml(s) +
       '<div class="show-meta">' + bits.join(' · ') + '</div></div></a>';
   }
 
@@ -273,11 +347,11 @@
     chrome({ title: s.name || 'Show', back: '#/', backLabel: 'Shows', tab: 'shows' });
     var all = ticketsFor(id);
     var t = totals(all);
-    var unpaidEmails = uniqueEmails(all.filter(function (x) { return !x.paid; }));
+    var unpaidEmails = uniqueEmails(all.filter(function (x) { return !x.paid && !x.outside; }));
 
     var html = '<section class="show-head">' +
       '<div class="show-when big">' + h(when(s) || 'No date yet') + '</div>' +
-      (s.location ? '<div class="show-where">' + h(s.location) + '</div>' : '') +
+      whereHtml(s) +
       '<div class="tool-row">' +
       '<a class="btn small" href="#/show/' + h(id) + '/edit">Edit</a>' +
       '<a class="btn small" href="#/show/' + h(id) + '/duplicate">Duplicate</a>' +
@@ -289,20 +363,27 @@
       stat('Collected', money(t.collected), 'good') +
       stat('Owed', money(t.owed), t.owed > 0 ? 'warn' : '') +
       stat('Printed', t.printed + ' of ' + t.sold) +
-      stat('Handed out', t.handed + ' of ' + t.sold) +
+      stat('Given out', t.given + ' of ' + t.sold) +
       stat('For sale', t.sell, t.sell ? 'sale' : '') +
       '</section>';
+    html += priceBreakdown(s, all.filter(function (x) { return !x.outside; }));
 
     var waits = waitFor(id);
     var active = waits.filter(function (w) { return w.status === 'waiting' || w.status === 'offered'; });
-    if (t.sell && active.length) {
+    var matchable = active.filter(function (w) { return matchingSale(w).length; });
+    if (t.sell && matchable.length) {
       html += '<button type="button" class="match" data-act="show-match">' +
         '<span><strong>' + t.sell + (t.sell === 1 ? ' ticket' : ' tickets') + ' for sale</strong> · ' +
-        active.length + (active.length === 1 ? ' person' : ' people') + ' on waitlist</span><span class="match-go">See</span></button>';
+        matchable.length + (matchable.length === 1 ? ' person' : ' people') + ' on waitlist</span><span class="match-go">See</span></button>';
     }
 
-    html += '<div class="actions-top split">' +
-      '<a class="btn primary" href="#/show/' + h(id) + '/ticket/new">Add ticket</a>' +
+    html += '<div class="actions-top split"><div class="add-wrap">' +
+      '<button type="button" class="btn primary" data-act="add-menu" aria-expanded="false" aria-controls="addMenu">+ Add</button>' +
+      '<div class="add-menu" id="addMenu" role="menu" hidden>' +
+      '<a role="menuitem" class="add-opt" data-add="buyer" href="#/show/' + h(id) + '/ticket/new"><strong>Buyer</strong><span>Buying a ticket</span></a>' +
+      '<a role="menuitem" class="add-opt" data-add="wait" href="#/show/' + h(id) + '/wait/new"><strong>Waitlist</strong><span>Wants a ticket</span></a>' +
+      '<a role="menuitem" class="add-opt" data-add="sell" href="#/show/' + h(id) + '/sell"><strong>Wants to sell</strong><span>Has a ticket to sell</span></a>' +
+      '</div></div>' +
       '<button class="btn" data-act="copy-unpaid"' + (unpaidEmails.length ? '' : ' disabled') + '>Copy unpaid emails</button>' +
       '</div>';
 
@@ -311,7 +392,7 @@
       html += '<div class="find">' +
         '<input type="search" id="search" placeholder="Search names, emails, notes" value="' + h(view.search) + '" autocomplete="off" aria-label="Search tickets">' +
         '<div class="chips" role="group" aria-label="Filter">' +
-        chip('all', 'All') + chip('unpaid', 'Not paid') + chip('unprinted', 'Not printed') + chip('unhanded', 'Not handed out') + chip('sell', 'Wants to sell') +
+        chip('all', 'All') + chip('unpaid', 'Not yet paid') + chip('unprinted', 'Not printed') + chip('ungiven', 'Not yet given out') + chip('sell', 'Wants to sell') +
         '</div></div><div id="ticketList"></div>';
     } else {
       html += '<div class="empty small"><p>No tickets yet.</p></div>';
@@ -320,6 +401,21 @@
     html += waitlistSection(s, waits);
     app.innerHTML = html;
     if (all.length) renderTickets(id);
+  }
+
+  function priceBreakdown(s, all) {
+    var rows = s.prices.map(function (p) {
+      var list = all.filter(function (t) { return t.priceId === p.id; });
+      return { label: levelText(p), list: list };
+    });
+    var other = all.filter(function (t) { return !priceLevel(s, t.priceId); });
+    if (other.length) rows.push({ label: 'Other', list: other });
+    if (!rows.length || (rows.length === 1 && !s.prices.length)) return '';
+    return '<section class="by-price" id="byPrice" aria-label="By price"><h3>By price</h3><ul>' + rows.map(function (r) {
+      var tt = totals(r.list);
+      return '<li class="pb-row"><span class="pb-l">' + h(r.label) + '</span><span class="pb-n">' + tt.sold + ' sold</span>' +
+        '<span class="pb-v">' + money(tt.collected + tt.owed) + (tt.owed ? ' <em>' + money(tt.owed) + ' owed</em>' : '') + '</span></li>';
+    }).join('') + '</ul></section>';
   }
 
   function stat(label, value, cls) {
@@ -343,7 +439,7 @@
     return ticketsFor(showId).filter(function (t) {
       if (view.filter === 'unpaid' && t.paid) return false;
       if (view.filter === 'unprinted' && t.printed) return false;
-      if (view.filter === 'unhanded' && t.handed) return false;
+      if (view.filter === 'ungiven' && t.given) return false;
       if (view.filter === 'sell' && !t.sell) return false;
       if (!q.length) return true;
       var hay = (t.first + ' ' + t.last + ' ' + t.email + ' ' + t.notes).toLowerCase();
@@ -356,16 +452,31 @@
     if (!box) return;
     var list = filteredTickets(showId);
     if (!list.length) { box.innerHTML = '<p class="none">No matching tickets.</p>'; return; }
-    box.innerHTML = '<ul class="tickets">' + list.map(ticketRow).join('') + '</ul>';
+    var sm = saleMatches(showId);
+    box.innerHTML = '<ul class="tickets">' + list.map(function (t) { return ticketRow(t, sm); }).join('') + '</ul>';
   }
 
-  function ticketRow(t) {
-    var amount = t.qty > 1 ? t.qty + ' × ' + money(t.price) + ' = <strong>' + money(t.qty * t.price) + '</strong>'
-      : '1 ticket · <strong>' + money(t.price) + '</strong>';
+  function ticketRow(t, sm) {
+    var lvl = priceLevel(findShow(t.showId), t.priceId);
+    var amount = (lvl && lvl.label ? h(lvl.label) + ' · ' : '') + (t.qty > 1 ? t.qty + ' × ' + money(t.price) + ' = <strong>' + money(t.qty * t.price) + '</strong>'
+      : '1 ticket · <strong>' + money(t.price) + '</strong>');
     var band = '';
     if (t.sell) {
+      var w = sm && sm[t.id], next;
+      if (w && w.status === 'offered') {
+        next = '<div class="sell-next" data-wait="' + h(w.id) + '"><span>Offered to <strong>' + h(fullName(w)) + '</strong> ' + h(fmtDate(w.offered, false)) + '</span>' +
+          '<span class="sell-next-acts"><button type="button" class="btn small primary" data-act="accept">Accepted</button>' +
+          '<button type="button" class="btn small" data-act="decline">Declined</button></span></div>';
+      } else if (w) {
+        var who = h(fullName(w)) + ' (' + h(wantText(w)) + ')';
+        next = '<div class="sell-next" data-wait="' + h(w.id) + '"><span>Next on waitlist: ' +
+          (w.email ? '<a class="next-name" data-act="email-offer" href="' + h(offerMailto(findShow(t.showId), w, t)) + '">' + who + '</a>'
+            : '<button type="button" class="next-name" data-act="mark-offered">' + who + '</button>') + '</span></div>';
+      } else {
+        next = '<div class="sell-next none-next">Nobody on the waitlist at this price</div>';
+      }
       band = '<div class="sell-band"><span class="sell-tag">Wants to sell</span><span class="sell-acts">' +
-        '<button type="button" class="sell-btn quiet" data-toggle="sell">Not selling</button></span></div>';
+        '<button type="button" class="sell-btn quiet" data-toggle="sell">Not selling</button></span>' + next + '</div>';
     }
     return '<li class="ticket' + (t.sell ? ' selling' : '') + '" data-id="' + h(t.id) + '">' + band +
       '<a class="ticket-main" href="#/show/' + h(t.showId) + '/ticket/' + h(t.id) + '">' +
@@ -373,9 +484,9 @@
       '<div class="ticket-amt">' + amount + '</div>' +
       (t.email ? '<div class="ticket-email">' + h(t.email) + '</div>' : '') +
       (t.notes ? '<div class="ticket-notes">' + h(t.notes) + '</div>' : '') +
-      '</a><div class="toggles">' +
-      toggle(t, 'paid', 'Paid', 'Not paid') + toggle(t, 'printed', 'Printed', 'Not printed') + toggle(t, 'handed', 'Handed out', 'Not handed out') +
-      '</div></li>';
+      '</a>' + (t.outside ? '<div class="outside-note">Bought elsewhere</div>' : '<div class="toggles">' +
+      toggle(t, 'paid', 'Paid', 'Not yet paid') + toggle(t, 'printed', 'Printed', 'Not printed') + toggle(t, 'given', 'Given out', 'Not yet given out') + '</div>') +
+      '</li>';
   }
 
   function toggle(t, field, onLabel, offLabel) {
@@ -388,30 +499,57 @@
     var s = id ? findShow(id) : null;
     if (id && !s) return go('#/', true);
     var dup = mode === 'duplicate';
-    var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, location: s.location } : { name: '', date: '', time: '', location: '' };
+    var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, theatre: s.theatre, location: s.location, prices: s.prices }
+      : { name: '', date: '', time: '', theatre: '', location: '', prices: [] };
+    var levels = data.prices.length ? data.prices : [{ id: '', amount: 0, label: '' }];
     var title = dup ? 'Duplicate show' : s ? 'Edit show' : 'New show';
     chrome({ title: title, back: s ? '#/show/' + id : '#/', backLabel: s ? 'Show' : 'Shows', tab: 'shows' });
-    app.innerHTML = '<form class="form" id="showForm" novalidate>' +
+    app.innerHTML = '<form class="form" id="showForm" novalidate autocomplete="off">' +
       (dup ? '<p class="hint">Same show on another date. Tickets are not copied.</p>' : '') +
-      field('Name of show', '<input name="name" required autocomplete="off" value="' + h(data.name) + '">') +
+      acField('Name of show', 'f-name', '<input id="f-name" name="name" required autocomplete="off" autocapitalize="words" value="' + h(data.name) + '">', 'nameSug') +
       '<div class="two">' +
       field('Date', '<input type="date" name="date" value="' + h(data.date) + '">') +
       field('Time', '<input type="time" name="time" value="' + h(data.time) + '">') +
       '</div>' +
-      field('Location', '<input name="location" autocomplete="off" value="' + h(data.location) + '">') +
+      acField('Theatre', 'f-theatre', '<input id="f-theatre" name="theatre" autocomplete="off" autocapitalize="words" value="' + h(data.theatre) + '">', 'theatreSug') +
+      field('Address', '<input name="location" autocomplete="off" value="' + h(data.location) + '">') +
+      '<div class="field"><span class="label">Prices</span><div class="levels-edit" id="levelsEdit">' +
+      levels.map(function (p) { return levelRow(dup ? '' : p.id, p.amount, p.label); }).join('') + '</div>' +
+      '<button type="button" class="btn small add-level" data-act="add-level">Add a price</button></div>' +
       '<div class="form-actions"><button class="btn primary" type="submit">' + (dup ? 'Create show' : 'Save') + '</button>' +
       '<button class="btn ghost" type="button" data-act="cancel">Cancel</button></div>' +
       (s && !dup ? '<div class="danger-zone"><button class="btn danger" type="button" data-act="delete-show">Delete this show</button></div>' : '') +
       '</form>';
     var f = document.getElementById('showForm');
-    if (!s || dup) setTimeout(function () { (dup ? f.date : f.name).focus(); }, 50);
+    var place = showLookup(f);
+    var box = document.getElementById('levelsEdit');
+    f.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-act=add-level],[data-act=del-level]');
+      if (!b) return;
+      if (b.getAttribute('data-act') === 'add-level') {
+        box.insertAdjacentHTML('beforeend', levelRow('', 0, ''));
+        box.lastElementChild.querySelector('input').focus();
+      } else {
+        var row = b.closest('.lvl-row');
+        if (box.children.length > 1) row.remove();
+        else row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+      }
+    });
+    if (!s || dup) setTimeout(function () {
+      var ae = document.activeElement;
+      if (!ae || ae === document.body || !f.contains(ae)) (dup ? f.date : f.name).focus();
+    }, 50);
     f.onsubmit = function (e) {
       e.preventDefault();
       var name = str(f.name.value);
       if (!name) { f.name.focus(); f.name.classList.add('bad'); toast('Please enter the name of the show'); return; }
       var rec = (s && !dup) ? s : { id: uid(), created: Date.now() };
-      rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value); rec.location = str(f.location.value);
+      rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value);
+      rec.theatre = str(f.theatre.value); rec.location = str(f.location.value);
+      rec.prices = readLevels(box);
       if (!(s && !dup)) db.shows.push(rec);
+      else syncLevels(rec);
+      if (rec.theatre) rememberVenue(rec.theatre, rec.location, place.coords());
       changed();
       toast(dup ? 'Show duplicated' : 'Saved');
       go('#/show/' + rec.id, true);
@@ -430,52 +568,83 @@
     };
   }
 
+  function levelRow(id, amount, label) {
+    return '<div class="lvl-row" data-lid="' + h(id) + '">' +
+      '<div class="money-in"><span>$</span><input name="lvlAmount" inputmode="decimal" placeholder="0" aria-label="Price" value="' + h(priceInput(amount)) + '"></div>' +
+      '<input class="lvl-label" name="lvlLabel" placeholder="Label (optional)" aria-label="Label" autocapitalize="words" value="' + h(label) + '">' +
+      '<button type="button" class="lvl-x" data-act="del-level" aria-label="Remove this price">×</button></div>';
+  }
+  function readLevels(box) {
+    var out = [];
+    Array.prototype.forEach.call(box.querySelectorAll('.lvl-row'), function (r) {
+      var amount = parsePrice(r.querySelector('[name=lvlAmount]').value), label = str(r.querySelector('[name=lvlLabel]').value);
+      if (!amount && !label) return;
+      out.push({ id: r.getAttribute('data-lid') || uid(), amount: amount, label: label });
+    });
+    return out;
+  }
+  // after editing a show's prices: tickets and waitlist entries follow their level's new amount
+  function syncLevels(s) {
+    ticketsFor(s.id).forEach(function (t) {
+      var lvl = priceLevel(s, t.priceId);
+      if (lvl) t.price = lvl.amount; else t.priceId = '';
+    });
+    db.waitlist.forEach(function (w) {
+      if (w.showId !== s.id || !w.priceId) return;
+      var lvl = priceLevel(s, w.priceId);
+      if (lvl) w.wantPrice = lvl.amount; else w.priceId = '';
+    });
+  }
+
+  // A field whose input has a suggestion list under it (the list is outside the <label>).
+  function acField(label, inputId, control, sugId) {
+    return '<div class="field"><label class="label" for="' + inputId + '">' + label + '</label>' +
+      '<div class="ac">' + control + '<div class="suggest" id="' + sugId + '" role="listbox" hidden></div></div></div>';
+  }
+
   function field(label, control, extra) {
     return '<label class="field' + (extra ? ' ' + extra : '') + '"><span class="label">' + label + '</span>' + control + '</label>';
   }
 
-  function screenTicketForm(showId, ticketId) {
+  // mode 'outside': someone who bought elsewhere and wants to sell (a for-sale ticket, no payment tracking)
+  function screenTicketForm(showId, ticketId, mode) {
     var s = findShow(showId);
     if (!s) return go('#/', true);
     var t = ticketId ? findTicket(ticketId) : null;
     if (ticketId && !t) return go('#/show/' + showId, true);
-    var d = t || { first: '', last: '', email: '', qty: 1, price: lastPrice(showId), paid: false, printed: false, handed: false, sell: false, notes: '', personId: '' };
-    chrome({ title: t ? 'Edit ticket' : 'New ticket', back: '#/show/' + showId, backLabel: 'Show', tab: 'shows' });
+    var outside = t ? t.outside : mode === 'outside';
+    var recent = ticketsFor(showId).filter(function (x) { return !x.outside && priceLevel(s, x.priceId); }).sort(function (a, b) { return b.created - a.created; })[0];
+    var d = t || { first: '', last: '', email: '', qty: 1, price: lastPrice(showId), priceId: recent ? recent.priceId : (s.prices[0] ? s.prices[0].id : ''),
+      paid: false, printed: false, given: false, sell: outside, notes: '', personId: '' };
+    var sel = priceLevel(s, d.priceId) ? d.priceId : 'other';
+    chrome({ title: outside ? 'Ticket to sell' : t ? 'Edit ticket' : 'New buyer', back: '#/show/' + showId, backLabel: 'Show', tab: 'shows' });
     app.innerHTML = '<form class="form" id="ticketForm" novalidate autocomplete="off">' +
       '<p class="form-for">' + h(s.name) + (s.date ? ' · ' + h(fmtDate(s.date)) : '') + '</p>' +
-      '<div class="name-wrap">' +
-      '<div class="two">' +
-      field('First name', '<input name="first" autocomplete="off" autocapitalize="words" value="' + h(d.first) + '">') +
-      field('Last name', '<input name="last" autocomplete="off" autocapitalize="words" value="' + h(d.last) + '">') +
-      '</div><div class="suggest" id="suggest" role="listbox" hidden></div></div>' +
-      field('Email', '<input type="email" name="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + h(d.email) + '">') +
-      '<div class="two">' +
-      field('Number of tickets', '<div class="stepper"><button type="button" data-step="-1" aria-label="One fewer">−</button>' +
-        '<input name="qty" type="number" inputmode="numeric" min="1" step="1" value="' + h(d.qty) + '"><button type="button" data-step="1" aria-label="One more">+</button></div>') +
-      field('Price per ticket', '<div class="money-in"><span>$</span><input name="price" inputmode="decimal" placeholder="0" value="' + h(priceInput(d.price)) + '"></div>') +
-      '</div>' +
+      (outside ? '<p class="hint">Bought elsewhere, wants to sell.</p>' : '') +
+      nameFields(d) +
+      qtyField('Number of tickets', d.qty) +
+      priceChooser(s, sel, d.price) +
       '<div class="total-line">Total <strong id="totalOut"></strong></div>' +
-      '<div class="field"><span class="label">Status</span><div class="seg" role="radiogroup">' +
-      '<label><input type="radio" name="paid" value="0"' + (d.paid ? '' : ' checked') + '><span>Not yet paid</span></label>' +
-      '<label><input type="radio" name="paid" value="1"' + (d.paid ? ' checked' : '') + '><span>Paid</span></label></div></div>' +
-      '<label class="check"><input type="checkbox" name="printed"' + (d.printed ? ' checked' : '') + '><span>Ticket printed</span></label>' +
-      '<label class="check"><input type="checkbox" name="handed"' + (d.handed ? ' checked' : '') + '><span>Ticket handed out</span></label>' +
-      '<label class="check sell"><input type="checkbox" name="sell"' + (d.sell ? ' checked' : '') + '><span>Can\u2019t make it, wants to sell</span></label>' +
+      (outside ? '' :
+        segField('Paid', 'paid', d.paid, 'Not yet paid', 'Paid') +
+        segField('Given out', 'given', d.given, 'Not yet given out', 'Given out') +
+        '<label class="check"><input type="checkbox" name="printed"' + (d.printed ? ' checked' : '') + '><span>Ticket printed</span></label>') +
+      '<label class="check sell"><input type="checkbox" name="sell"' + (d.sell ? ' checked' : '') + '><span>Can’t make it, wants to sell</span></label>' +
       field('Notes', '<textarea name="notes" rows="2" placeholder="Optional">' + h(d.notes) + '</textarea>') +
       '<div class="form-actions"><button class="btn primary" type="submit">Save</button>' +
-      (t ? '' : '<button class="btn" type="button" data-act="save-another">Save and add another</button>') +
+      (t || outside ? '' : '<button class="btn" type="button" data-act="save-another">Save and add another</button>') +
       '<button class="btn ghost" type="button" data-act="cancel">Cancel</button></div>' +
       (t ? '<div class="danger-zone"><button class="btn danger" type="button" data-act="delete-ticket">Delete this ticket</button></div>' : '') +
       '</form>';
 
     var f = document.getElementById('ticketForm');
     var who = nameLookup(f, d.personId, function () { if (!t) f.qty.focus(); });
+    var price = wirePriceChooser(f, s, function () { updateTotal(); });
 
     function updateTotal() {
       var q = Math.max(1, Math.round(num(f.qty.value) || 1));
-      document.getElementById('totalOut').textContent = money(q * parsePrice(f.price.value));
+      document.getElementById('totalOut').textContent = money(q * price.amount());
     }
-    f.price.addEventListener('input', updateTotal);
     wireStepper(f, updateTotal);
     updateTotal();
     if (!t) setTimeout(function () { f.first.focus(); }, 50);
@@ -483,12 +652,18 @@
     function save(another) {
       var first = str(f.first.value), last = str(f.last.value);
       if (!first && !last) { f.first.focus(); f.first.classList.add('bad'); toast('Please enter a name'); return; }
-      var rec = t || { id: uid(), showId: showId, created: Date.now() };
+      var rec = t || { id: uid(), showId: showId, created: Date.now(), outside: outside };
       rec.first = first; rec.last = last; rec.email = str(f.email.value);
       rec.qty = Math.max(1, Math.round(num(f.qty.value) || 1));
-      rec.price = parsePrice(f.price.value);
-      rec.paid = f.querySelector('input[name=paid]:checked').value === '1';
-      rec.printed = f.printed.checked; rec.handed = f.handed.checked;
+      rec.price = price.amount();
+      rec.priceId = price.id();
+      if (!outside) {
+        rec.paid = f.querySelector('input[name=paid]:checked').value === '1';
+        rec.given = f.querySelector('input[name=given]:checked').value === '1';
+        rec.printed = f.printed.checked;
+      } else {
+        rec.paid = false; rec.given = false; rec.printed = false;
+      }
       rec.notes = str(f.notes.value);
       rec.sell = f.sell.checked;
       rec.personId = who.get();
@@ -516,6 +691,416 @@
       toast('Ticket deleted');
       go('#/show/' + showId, true);
     };
+  }
+
+  function segField(label, name, on, offText, onText) {
+    return '<div class="field"><span class="label">' + label + '</span><div class="seg" data-for="' + name + '" role="radiogroup" aria-label="' + label + '">' +
+      '<label><input type="radio" name="' + name + '" value="0"' + (on ? '' : ' checked') + '><span>' + offText + '</span></label>' +
+      '<label><input type="radio" name="' + name + '" value="1"' + (on ? ' checked' : '') + '><span>' + onText + '</span></label></div></div>';
+  }
+
+  // One of the show's price levels, or "Other" with a typed amount.
+  function priceChooser(s, sel, amount) {
+    var other = '<div class="money-in" id="otherPrice"' + (sel === 'other' ? '' : ' hidden') + '><span>$</span>' +
+      '<input name="price" inputmode="decimal" placeholder="0" aria-label="Price per ticket" value="' + h(priceInput(sel === 'other' ? amount : 0)) + '"></div>';
+    if (!s.prices.length) return field('Price per ticket', '<input type="hidden" name="level" value="other">' + other);
+    return '<div class="field"><span class="label">Price per ticket</span><div class="levels" role="radiogroup" aria-label="Price per ticket">' +
+      s.prices.map(function (p) {
+        return '<label class="lvl"><input type="radio" name="level" value="' + h(p.id) + '"' + (sel === p.id ? ' checked' : '') + '>' +
+          '<span><b>' + h(money(p.amount)) + '</b>' + (p.label ? '<i>' + h(p.label) + '</i>' : '') + '</span></label>';
+      }).join('') +
+      '<label class="lvl"><input type="radio" name="level" value="other"' + (sel === 'other' ? ' checked' : '') + '><span><b>Other</b></span></label>' +
+      '</div>' + other + '</div>';
+  }
+  function wirePriceChooser(f, s, onChange) {
+    var wrap = document.getElementById('otherPrice');
+    function sel() {
+      var r = f.querySelector('input[name=level]:checked') || f.querySelector('input[name=level]');
+      return r ? r.value : 'other';
+    }
+    Array.prototype.forEach.call(f.querySelectorAll('input[name=level]'), function (r) {
+      r.addEventListener('change', function () {
+        wrap.hidden = sel() !== 'other';
+        if (!wrap.hidden) f.price.focus();
+        onChange();
+      });
+    });
+    f.price.addEventListener('input', onChange);
+    return {
+      id: function () { return sel() === 'other' ? '' : sel(); },
+      amount: function () { var p = priceLevel(s, sel()); return p ? p.amount : parsePrice(f.price.value); }
+    };
+  }
+
+  // "Wants to sell": pick a ticket on this show to put up for sale, or add someone who bought elsewhere.
+  function screenSell(showId) {
+    var s = findShow(showId);
+    if (!s) return go('#/', true);
+    chrome({ title: 'Wants to sell', back: '#/show/' + showId, backLabel: 'Show', tab: 'shows' });
+    var list = ticketsFor(showId).filter(function (t) { return !t.sell; }).sort(byName);
+    app.innerHTML = '<p class="form-for">' + h(s.name) + (s.date ? ' · ' + h(fmtDate(s.date)) : '') + '</p>' +
+      '<h2 class="section">Whose ticket?</h2>' +
+      (list.length ? '<ul class="people sell-pick" id="sellPick">' + list.map(function (t) {
+        var lvl = priceLevel(s, t.priceId);
+        return '<li><button type="button" data-sell="' + h(t.id) + '"><span class="p-name">' + h(fullName(t)) + '</span>' +
+          '<span class="p-email">' + t.qty + (t.qty === 1 ? ' ticket' : ' tickets') + ' · ' + h(lvl ? levelText(lvl) : money(t.price)) + '</span></button></li>';
+      }).join('') + '</ul>' : '<p class="none left">No tickets on this show yet.</p>') +
+      '<div class="actions-top"><a class="btn wide" href="#/show/' + h(showId) + '/sell/new">Bought elsewhere</a></div>';
+    var pickList = document.getElementById('sellPick');
+    if (pickList) pickList.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sell]');
+      var t = b && findTicket(b.getAttribute('data-sell'));
+      if (!t) return;
+      t.sell = true;
+      changed();
+      toast(fullName(t) + ' wants to sell');
+      go('#/show/' + showId, true);
+    });
+  }
+
+  /* ---------- show + theatre lookup ----------
+     Keyless, CORS-enabled services called straight from the browser:
+       Wikipedia API (origin=*)  - show titles, and theatres whose infobox lists the show as the current production
+       Photon (photon.komoot.io)  - OpenStreetMap theatre search as you type, with street addresses
+       Nominatim (OpenStreetMap)  - one-off address lookup when a typed theatre has none (never per keystroke)
+     Every lookup is optional: offline or failing, the form works exactly the same by hand. */
+
+  function noop() {}
+
+  function rememberVenue(name, location, coords) {
+    var k = name.toLowerCase();
+    var v = db.venues.filter(function (x) { return x.name.toLowerCase() === k; })[0];
+    if (!v) { v = { name: name, location: '', lat: null, lon: null, used: 0 }; db.venues.push(v); }
+    if (location) v.location = location;
+    if (coords && coords.name.toLowerCase() === k && coords.lat != null) { v.lat = coords.lat; v.lon = coords.lon; }
+    v.used = Date.now();
+  }
+  function findVenue(name) {
+    var k = str(name).toLowerCase();
+    return k ? db.venues.filter(function (v) { return v.name.toLowerCase() === k; })[0] : null;
+  }
+  function plainWords(t) { return t.toLowerCase().replace(/['’]/g, '').split(/[^0-9a-zÀ-ɏ]+/).filter(Boolean); }
+  function wordsMatch(text, q) { // every typed word starts some word of the text
+    var hay = plainWords(text), words = plainWords(q);
+    return words.length > 0 && words.every(function (w) { return hay.some(function (p) { return p.indexOf(w) === 0; }); });
+  }
+  function matchVenues(q) {
+    return db.venues.filter(function (v) { return wordsMatch(v.name, q); })
+      .sort(function (a, b) { return b.used - a.used; }).slice(0, 5);
+  }
+  function matchShowNames(q) {
+    var seen = {};
+    return db.shows.slice().sort(function (a, b) { return b.created - a.created; }).filter(function (s) {
+      var k = s.name.toLowerCase();
+      if (!k || seen[k] || !wordsMatch(s.name, q)) return false;
+      seen[k] = 1;
+      return true;
+    }).slice(0, 4);
+  }
+  function homeCoords() { // the most recently used theatre that has a map position
+    var v = db.venues.filter(function (x) { return x.lat != null; }).sort(function (a, b) { return b.used - a.used; })[0];
+    return v ? { lat: v.lat, lon: v.lon } : null;
+  }
+  function km(a, b) {
+    var r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+    var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 12742 * Math.asin(Math.min(1, Math.sqrt(x)));
+  }
+  // Nearest first: to her last theatre, or (no history yet) to her time zone's longitude.
+  function rankByNear(list) {
+    var home = homeCoords(), tzLon = -new Date().getTimezoneOffset() / 4;
+    function d(v) {
+      if (v.lat == null) return 1e9;
+      if (home) return km(home, v);
+      var dl = Math.abs(v.lon - tzLon);
+      return Math.min(dl, 360 - dl) * 100;
+    }
+    return list.map(function (v, i) { return { v: v, i: i, d: d(v) }; })
+      .sort(function (a, b) { return a.d - b.d || a.i - b.i; }).map(function (x) { return x.v; });
+  }
+
+  // fetch JSON with a timeout, an in-memory cache and at most one request per second to OpenStreetMap hosts
+  var net = (function () {
+    var cache = {}, last = {};
+    var GAP = { 'nominatim.openstreetmap.org': 1100, 'photon.komoot.io': 1000 };
+    function json(url, stillWanted) {
+      if (!window.fetch || navigator.onLine === false) return Promise.reject(new Error('offline'));
+      if (cache[url]) return Promise.resolve(cache[url]);
+      var host = url.split('/')[2], gap = GAP[host] || 0;
+      return new Promise(function (resolve, reject) {
+        (function attempt() {
+          if (stillWanted && !stillWanted()) return reject(new Error('stale'));
+          var wait = (last[host] || 0) + gap - Date.now();
+          if (wait > 0) return setTimeout(attempt, wait);
+          last[host] = Date.now();
+          var ctl = window.AbortController ? new AbortController() : null;
+          var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, 8000);
+          fetch(url, { credentials: 'omit', signal: ctl ? ctl.signal : undefined }).then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          }).then(function (d) { clearTimeout(timer); cache[url] = d; resolve(d); },
+            function (e) { clearTimeout(timer); reject(e); });
+        })();
+      });
+    }
+    return { json: json };
+  })();
+
+  function qs(o) {
+    return Object.keys(o).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
+  }
+  function shorten(t, n) { t = str(t); n = n || 60; return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t; }
+  function cleanTitle(t) { return str(t).replace(/\s*\([^)]*\)$/, ''); }
+
+  var WIKI = 'https://en.wikipedia.org/w/api.php?origin=*&format=json&formatversion=2&';
+  var SHOW_INFOBOXES = 'hastemplate:"Infobox musical|Infobox play|Infobox opera|Infobox ballet"';
+
+  // Show titles as she types: musicals, plays, operas and ballets with a Wikipedia article.
+  function wikiShows(q, stillWanted) {
+    var words = q.replace(/[^0-9A-Za-zÀ-ɏ'’\- ]+/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!words.length) return Promise.resolve([]);
+    var terms = words.map(function (w, i) { return 'intitle:' + w + (i === words.length - 1 ? '*' : ''); });
+    var url = WIKI + qs({
+      action: 'query', generator: 'search', gsrnamespace: 0, gsrlimit: 6, gsrsort: 'incoming_links_desc',
+      gsrsearch: terms.join(' ') + ' ' + SHOW_INFOBOXES, prop: 'description'
+    });
+    return net.json(url, stillWanted).then(function (d) {
+      var pages = (d && d.query && d.query.pages) || [];
+      return pages.sort(function (a, b) { return a.index - b.index; }).map(function (p) {
+        return { kind: 'wiki', title: p.title, label: cleanTitle(p.title), sub: shorten(p.description) };
+      });
+    });
+  }
+
+  // Theatres whose Wikipedia infobox says "production = <this show>" (i.e. playing there now).
+  function wikiVenues(title) {
+    var base = cleanTitle(title).replace(/"/g, '');
+    var rx = base.replace(/[\\\/\[\](){}.*+?^$|"<>#@&~]/g, '\\$&');
+    var search = 'hastemplate:"Infobox venue|Infobox theatre" "' + base + '" ' +
+      'insource:/production *= *[^\\n]{0,8}\\[\\[' + rx + '( \\([^)\\n]*\\))? *[|\\]]/';
+    var url = WIKI + qs({ action: 'query', generator: 'search', gsrnamespace: 0, gsrlimit: 6, gsrsearch: search, prop: 'description|coordinates' });
+    return net.json(url).then(function (d) {
+      var pages = (d && d.query && d.query.pages) || [];
+      return pages.sort(function (a, b) { return a.index - b.index; }).map(function (p) {
+        var c = p.coordinates && p.coordinates[0];
+        var desc = str(p.description), name = cleanTitle(p.title);
+        var m = name.match(/^(.*),\s*([^,]+)$/); // "Lyceum Theatre, London" -> "Lyceum Theatre" when the place is in the description
+        if (m && desc.indexOf(m[2]) !== -1) name = m[1];
+        return { kind: 'wikivenue', name: name, sub: shorten(desc), lat: c ? c.lat : null, lon: c ? c.lon : null };
+      });
+    });
+  }
+
+  var US_STATES = { alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE',
+    'district of columbia': 'DC', florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS',
+    kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO',
+    montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC',
+    'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD',
+    tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY' };
+  function addressLine(street, town, state, postcode, us) {
+    if (us && state) state = US_STATES[state.toLowerCase()] || state;
+    var tail = us ? [state, postcode].filter(Boolean).join(' ') : str(postcode);
+    return [street, town, tail].map(str).filter(Boolean).join(', ');
+  }
+  function photonPlace(ft) {
+    var p = ft.properties || {}, c = (ft.geometry && ft.geometry.coordinates) || [];
+    var us = p.countrycode === 'US';
+    var town = p.city || p.town || p.village || p.locality || p.district || p.county || '';
+    var line = addressLine([p.housenumber, p.street].filter(Boolean).join(' '), town, p.state, p.postcode, us);
+    return { kind: 'osm', name: str(p.name), location: line, lat: c[1], lon: c[0] };
+  }
+  function photonTheatres(q, near, stillWanted) {
+    var url = 'https://photon.komoot.io/api/?' + qs({ q: q, limit: 6, lang: 'en' }) +
+      '&osm_tag=amenity:theatre&osm_tag=amenity:arts_centre&osm_tag=amenity:concert_hall' +
+      (near ? '&lat=' + near.lat.toFixed(3) + '&lon=' + near.lon.toFixed(3) : '');
+    return net.json(url, stillWanted).then(function (d) {
+      return ((d && d.features) || []).map(photonPlace).filter(function (v) { return v.name; });
+    });
+  }
+  function nominatimFind(name, near) {
+    var o = { q: name, format: 'jsonv2', addressdetails: 1, limit: 5, layer: 'poi', 'accept-language': 'en' };
+    if (near) o.viewbox = [near.lon - 0.6, near.lat + 0.6, near.lon + 0.6, near.lat - 0.6].map(function (n) { return n.toFixed(3); }).join(',');
+    return net.json('https://nominatim.openstreetmap.org/search?' + qs(o)).then(function (list) {
+      return (Array.isArray(list) ? list : []).map(function (x) {
+        var a = x.address || {}, us = a.country_code === 'us';
+        var state = us ? str(a['ISO3166-2-lvl4']).replace(/^US-/, '') : '';
+        return {
+          kind: 'osm', name: str(x.name), lat: +x.lat, lon: +x.lon,
+          theatre: x.type === 'theatre' || x.type === 'arts_centre' || x.type === 'concert_hall',
+          location: addressLine([a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.hamlet || a.suburb, state, a.postcode, us)
+        };
+      }).sort(function (a, b) { return (b.theatre ? 1 : 0) - (a.theatre ? 1 : 0); });
+    });
+  }
+  // Street address for a theatre found on Wikipedia (which gives its map position).
+  function addressFor(v) {
+    function near(list) {
+      return list.filter(function (x) { return x.location && x.lat != null && km(v, x) < 3; })
+        .sort(function (a, b) { return km(v, a) - km(v, b); })[0];
+    }
+    return photonTheatres(v.name, v).then(near, function () { return null; }).then(function (hit) {
+      return hit || nominatimFind(v.name, v).then(near);
+    });
+  }
+
+  // Suggestion list under an input. Items: { label, sub }.
+  function suggestBox(input, box, onPick) {
+    var items = [];
+    box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pick]');
+      if (!b) return;
+      var it = items[+b.getAttribute('data-pick')];
+      hide();
+      if (it) onPick(it);
+    });
+    input.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== input) hide(); }, 150); });
+    input.addEventListener('keydown', function (e) { if (e.key === 'Escape') hide(); });
+    function outside(e) {
+      if (!box.isConnected) return document.removeEventListener('pointerdown', outside, true);
+      if (!box.contains(e.target) && e.target !== input) hide();
+    }
+    document.addEventListener('pointerdown', outside, true);
+    function show(list) {
+      items = list || [];
+      if (!items.length) return hide();
+      box.innerHTML = items.map(function (it, i) {
+        return '<button type="button" role="option" data-pick="' + i + '"' + (it.kind ? ' data-kind="' + it.kind + '"' : '') + '>' +
+          '<span class="s-name">' + h(it.label) + '</span>' + (it.sub ? '<span class="s-email">' + h(it.sub) + '</span>' : '') + '</button>';
+      }).join('');
+      box.hidden = false;
+    }
+    function hide() { box.hidden = true; }
+    return { show: show, hide: hide };
+  }
+
+  // Wires the show form: name and theatre suggestions, filling theatre + address.
+  // A field the app filled is marked data-auto until she edits it; late results only fill blank fields.
+  function showLookup(f) {
+    var nameBox = suggestBox(f.name, document.getElementById('nameSug'), pickShow);
+    var thBox = suggestBox(f.theatre, document.getElementById('theatreSug'), pickTheatre);
+    var gen = 0;        // bumped on every pick/edit so late results from an earlier one are dropped
+    var coords = null;  // { name, lat, lon } of the theatre picked from a list
+    var nameTimer, thTimer;
+
+    [f.name, f.theatre, f.location].forEach(function (el) {
+      el.addEventListener('input', function () { delete el.dataset.auto; });
+    });
+    function fill(el, v, explicit) {
+      if (!v) return false;
+      if (str(el.value) && !(explicit && el.dataset.auto)) return false;
+      el.value = v;
+      el.dataset.auto = '1';
+      el.classList.remove('bad');
+      return true;
+    }
+
+    f.name.addEventListener('input', function () {
+      var q = str(f.name.value);
+      clearTimeout(nameTimer);
+      var mine = q ? matchShowNames(q).map(function (s) {
+        return { kind: 'mine', label: s.name, sub: where(s), show: s };
+      }) : [];
+      nameBox.show(mine);
+      if (q.length < 3) return;
+      nameTimer = setTimeout(function () {
+        wikiShows(q, function () { return str(f.name.value) === q; }).then(function (list) {
+          if (str(f.name.value) !== q || document.activeElement !== f.name) return;
+          var have = {};
+          mine.forEach(function (x) { have[x.label.toLowerCase()] = 1; });
+          nameBox.show(mine.concat(list.filter(function (x) { return !have[x.label.toLowerCase()]; })).slice(0, 7));
+        }, noop);
+      }, 450);
+    });
+    f.name.addEventListener('blur', function () {
+      // her own past show typed in full: bring its theatre along
+      setTimeout(function () {
+        if (str(f.theatre.value)) return;
+        var past = matchShowNames(str(f.name.value)).filter(function (s) { return s.name.toLowerCase() === str(f.name.value).toLowerCase(); })[0];
+        if (past) { fill(f.theatre, past.theatre); fill(f.location, past.location); }
+      }, 200);
+    });
+
+    function pickShow(it) {
+      f.name.value = it.label;
+      delete f.name.dataset.auto;
+      f.name.classList.remove('bad');
+      f.name.blur();
+      var my = ++gen;
+      if (it.kind === 'mine') {
+        if (fill(f.theatre, it.show.theatre, true)) coords = null;
+        fill(f.location, it.show.location, true);
+        return;
+      }
+      wikiVenues(it.title).then(function (list) {
+        if (my !== gen || !list.length) return;
+        list = rankByNear(list);
+        if (!str(f.theatre.value) || f.theatre.dataset.auto) setVenue(list[0], my, false);
+        if (list.length > 1) thBox.show(list.map(function (v) { return { kind: v.kind, label: v.name, sub: v.sub, v: v }; }));
+      }, noop);
+    }
+
+    function pickTheatre(it) {
+      setVenue(it.v, ++gen, true);
+    }
+
+    function setVenue(v, my, explicit) {
+      if (explicit) { f.theatre.value = v.name; delete f.theatre.dataset.auto; f.theatre.blur(); }
+      else if (!fill(f.theatre, v.name, true)) return;
+      coords = v.lat != null ? { name: v.name, lat: v.lat, lon: v.lon } : null;
+      if (f.location.dataset.auto) f.location.value = ''; // the app's address for another theatre
+      var mem = findVenue(v.name);
+      if (mem && mem.location) { fill(f.location, mem.location, true); return; }
+      if (v.location) { fill(f.location, v.location, true); return; }
+      if (v.lat == null) return;
+      addressFor(v).then(function (r) {
+        if (!r || my !== gen || str(f.theatre.value) !== v.name) return;
+        fill(f.location, r.location, false);
+      }, noop);
+    }
+
+    f.theatre.addEventListener('input', function () {
+      gen++;
+      coords = null;
+      var q = str(f.theatre.value);
+      clearTimeout(thTimer);
+      var mine = q ? matchVenues(q).map(function (v) { return { kind: 'mine', label: v.name, sub: v.location, v: v }; }) : [];
+      thBox.show(mine);
+      if (q.length < 3) return;
+      thTimer = setTimeout(function () {
+        photonTheatres(q, homeCoords(), function () { return str(f.theatre.value) === q; }).then(function (list) {
+          if (str(f.theatre.value) !== q || document.activeElement !== f.theatre) return;
+          var have = {};
+          mine.forEach(function (x) { have[x.label.toLowerCase()] = 1; });
+          var seen = {};
+          var online = list.filter(function (v) {
+            var k = v.name.toLowerCase() + '|' + v.location;
+            if (have[v.name.toLowerCase()] || seen[k]) return false;
+            seen[k] = 1;
+            return true;
+          }).map(function (v) { return { kind: 'osm', label: v.name, sub: v.location, v: v }; });
+          thBox.show(mine.concat(online).slice(0, 7));
+        }, noop);
+      }, 500);
+    });
+    f.theatre.addEventListener('blur', function () {
+      setTimeout(function () {
+        var t = str(f.theatre.value);
+        if (!t || str(f.location.value) || document.activeElement === f.theatre) return;
+        var mem = findVenue(t);
+        if (mem && mem.location) { fill(f.location, mem.location); return; }
+        if ((coords && coords.name === t) || t.length < 4) return;
+        var my = gen;
+        // one Nominatim request for a theatre typed by hand (not per keystroke, per its usage policy)
+        nominatimFind(t, homeCoords()).then(function (list) {
+          var hit = list.filter(function (x) { return x.location && wordsMatch(x.name, t); })[0];
+          if (!hit || my !== gen || str(f.theatre.value) !== t) return;
+          if (fill(f.location, hit.location)) coords = { name: t, lat: hit.lat, lon: hit.lon };
+        }, noop);
+      }, 250);
+    });
+
+    return { coords: function () { return coords && coords.name === str(f.theatre.value) ? coords : null; } };
   }
 
   /* ---------- shared form pieces ---------- */
@@ -597,13 +1182,17 @@
     if (!s) return go('#/', true);
     var w = waitId ? findWait(waitId) : null;
     if (waitId && !w) return go('#/show/' + showId, true);
-    var d = w || { first: '', last: '', email: '', qty: 1, added: todayStr(), notes: '', personId: '' };
+    var d = w || { first: '', last: '', email: '', qty: 1, added: todayStr(), notes: '', personId: '', priceId: '', wantPrice: null };
+    var wantSel = priceLevel(s, d.priceId) ? d.priceId : (d.wantPrice != null ? 'amt' : '');
     chrome({ title: w ? 'Waitlist entry' : 'Add to waitlist', back: '#/show/' + showId, backLabel: 'Show', tab: 'shows' });
     app.innerHTML = '<form class="form" id="waitForm" novalidate autocomplete="off">' +
       '<p class="form-for">' + h(s.name) + (s.date ? ' · ' + h(fmtDate(s.date)) : '') + '</p>' +
       nameFields(d) +
       '<div class="two">' + qtyField('Number wanted', d.qty) +
       field('Date added', '<input type="date" name="added" value="' + h(d.added) + '">') + '</div>' +
+      field('Price wanted', '<select name="want"><option value="">Any price</option>' + s.prices.map(function (p) {
+        return '<option value="' + h(p.id) + '"' + (wantSel === p.id ? ' selected' : '') + '>' + h(levelText(p)) + '</option>';
+      }).join('') + (wantSel === 'amt' ? '<option value="amt" selected>' + h(money(d.wantPrice)) + '</option>' : '') + '</select>') +
       (w ? field('Status', '<select name="status">' + Object.keys(WAIT_STATUS).map(function (k) {
         return '<option value="' + k + '"' + (w.status === k ? ' selected' : '') + '>' + WAIT_STATUS[k] + '</option>';
       }).join('') + '</select>') : '') +
@@ -624,6 +1213,9 @@
       rec.first = first; rec.last = last; rec.email = str(f.email.value);
       rec.qty = Math.max(1, Math.round(num(f.qty.value) || 1));
       rec.added = str(f.added.value) || todayStr();
+      var want = f.want.value, lvl = priceLevel(s, want);
+      if (lvl) { rec.priceId = lvl.id; rec.wantPrice = lvl.amount; }
+      else if (want !== 'amt') { rec.priceId = ''; rec.wantPrice = null; }
       if (!w) rec.status = 'waiting';
       else if (f.status.value !== w.status) {
         rec.status = f.status.value;
@@ -652,26 +1244,31 @@
     var id = s.id;
     var active = waits.filter(function (w) { return w.status === 'waiting' || w.status === 'offered'; });
     var done = waits.filter(function (w) { return w.status === 'accepted' || w.status === 'declined'; });
-    var firstWaiting = active.filter(function (w) { return w.status === 'waiting'; })[0];
+    // offer buttons: on the people suggested for a for-sale ticket; with no suggestion, on the first person waiting
+    var sm = saleMatches(id), saleOf = {};
+    Object.keys(sm).forEach(function (tid) { saleOf[sm[tid].id] = findTicket(tid); });
+    var suggested = active.filter(function (w) { return w.status === 'waiting' && saleOf[w.id]; });
+    var firstWaiting = suggested.length ? null : active.filter(function (w) { return w.status === 'waiting'; })[0];
     var html = '<section class="waitlist" id="waitlist"><div class="wl-head"><h2 class="section">Waitlist' +
-      (active.length ? ' <span class="count" id="waitCount">' + active.length + '</span>' : '') + '</h2>' +
-      '<a class="btn small" href="#/show/' + h(id) + '/wait/new">Add to waitlist</a></div>';
+      (active.length ? ' <span class="count" id="waitCount">' + active.length + '</span>' : '') + '</h2></div>';
     if (active.length) {
       html += '<ol class="wl">' + active.map(function (w, i) {
         var acts = '';
         if (w.status === 'offered') {
           acts = '<div class="wl-acts"><button type="button" class="btn small primary" data-act="accept">Accepted</button>' +
             '<button type="button" class="btn small" data-act="decline">Declined</button></div>';
-        } else if (w === firstWaiting) {
+        } else if (w === firstWaiting || saleOf[w.id]) {
           acts = '<div class="wl-acts">' +
-            (w.email ? '<a class="btn small primary" data-act="email-offer" href="' + h(offerMailto(s, w)) + '">Email offer</a>' : '') +
+            (w.email ? '<a class="btn small primary" data-act="email-offer" href="' + h(offerMailto(s, w, saleOf[w.id])) + '">Email offer</a>' : '') +
             '<button type="button" class="btn small" data-act="mark-offered">Mark offered</button></div>';
         }
+        var sale = saleOf[w.id];
         return '<li class="wl-item ' + w.status + '" data-wait="' + h(w.id) + '"><span class="wl-n">' + (i + 1) + '</span>' +
           '<div class="wl-body"><a class="wl-main" href="#/show/' + h(id) + '/wait/' + h(w.id) + '">' +
           '<span class="wl-name">' + h(fullName(w)) +
           (w.status === 'offered' ? '<span class="wl-status offered">Offered ' + h(fmtDate(w.offered, false)) + '</span>' : '') + '</span>' +
-          '<span class="wl-meta">Wants ' + w.qty + ' · added ' + h(fmtDate(w.added, false)) + '</span>' +
+          '<span class="wl-meta">Wants ' + w.qty + ' · <span class="wl-price">' + h(wantText(w)) + '</span> · added ' + h(fmtDate(w.added, false)) + '</span>' +
+          (sale && w.status === 'waiting' ? '<span class="wl-match">Can have ' + h(fullName(sale)) + '’s ticket</span>' : '') +
           (w.email ? '<span class="wl-email">' + h(w.email) + '</span>' : '') +
           (w.notes ? '<span class="wl-notes">' + h(w.notes) + '</span>' : '') +
           '</a>' + acts + '</div></li>';
@@ -688,13 +1285,18 @@
     return html + '</section>';
   }
 
-  function offerPrice(showId) {
-    var sale = forSale(showId)[0];
-    return sale ? sale.price : lastPrice(showId);
+  // the ticket a waitlist entry is (or would be) offered: the one offered, else its suggested match
+  function offeredSale(w) {
+    var t = w.offerTicket && findTicket(w.offerTicket);
+    if (t && t.sell && t.showId === w.showId) return t;
+    var sm = saleMatches(w.showId);
+    var tid = Object.keys(sm).filter(function (k) { return sm[k] === w; })[0];
+    return tid ? findTicket(tid) : null;
   }
 
-  function offerMailto(s, w) {
-    var price = offerPrice(s.id);
+  function offerMailto(s, w, sale) {
+    var price = sale ? sale.price : w.wantPrice != null ? w.wantPrice : lastPrice(s.id);
+    var lvl = priceLevel(s, sale ? sale.priceId : w.priceId);
     var subject = 'Ticket available: ' + s.name + (s.date ? ' (' + fmtDate(s.date) + ')' : '');
     var lines = [
       'Hello ' + (w.first || fullName(w)) + ',',
@@ -703,38 +1305,42 @@
       ''
     ];
     if (when(s)) lines.push('When: ' + when(s));
-    if (s.location) lines.push('Where: ' + s.location);
-    if (price) lines.push('Price: ' + money(price) + ' per ticket');
-    lines.push('You asked for: ' + w.qty + (w.qty === 1 ? ' ticket' : ' tickets'));
+    if (where(s)) lines.push('Where: ' + where(s));
+    if (price) lines.push('Price: ' + money(price) + ' per ticket' + (lvl && lvl.label ? ' (' + lvl.label + ')' : ''));
+    lines.push('You asked for: ' + w.qty + (w.qty === 1 ? ' ticket' : ' tickets') + (w.wantPrice != null ? ' at ' + wantText(w) : ''));
     lines.push('', 'Would you like it? Please reply to let me know.', '', 'Thank you');
     return 'mailto:' + encodeURIComponent(w.email).replace(/%40/g, '@') +
       '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(lines.join('\r\n'));
   }
 
   function markOffered(w) {
+    var sale = offeredSale(w);
     w.status = 'offered';
     w.offered = todayStr();
+    w.offerTicket = sale ? sale.id : '';
     changed();
   }
 
-  // Offered person said yes: transfer the oldest for-sale ticket to them, or add a new ticket.
+  // Offered person said yes: they get the for-sale ticket they were offered (or a matching one), else a new ticket.
   function acceptWait(w) {
-    var sale = forSale(w.showId)[0];
+    var sale = offeredSale(w) || matchingSale(w)[0];
     var msg = sale
-      ? 'Give ' + fullName(sale) + '’s ' + (sale.qty === 1 ? 'ticket' : sale.qty + ' tickets') + ' (for sale) to ' + fullName(w) + '?\n\nIt becomes ' + fullName(w) + '’s ticket, not yet paid.'
-      : 'Add ' + (w.qty === 1 ? 'a ticket' : w.qty + ' tickets') + ' for ' + fullName(w) + '?\n\nStatus: not yet paid.';
+      ? 'Give ' + fullName(sale) + '’s ' + (sale.qty === 1 ? 'ticket' : sale.qty + ' tickets') + ' (for sale) to ' + fullName(w) + '?\n\nIt becomes ' + fullName(w) + '’s ticket: not yet paid, not yet given out.'
+      : 'Add ' + (w.qty === 1 ? 'a ticket' : w.qty + ' tickets') + ' for ' + fullName(w) + '?\n\nStatus: not yet paid, not yet given out.';
     if (!confirm(msg)) return false;
     if (sale) {
       var from = fullName(sale);
       sale.first = w.first; sale.last = w.last; sale.email = w.email; sale.personId = w.personId;
-      sale.paid = false; sale.printed = false; sale.handed = false; sale.sell = false;
+      sale.paid = false; sale.printed = false; sale.given = false; sale.sell = false; sale.outside = false;
       sale.notes = 'From ' + from + (w.notes ? '. ' + w.notes : '');
       sale.created = Date.now();
       sale.personId = upsertPerson(sale);
+      w.offerTicket = sale.id;
     } else {
       var rec = {
         id: uid(), showId: w.showId, personId: w.personId, first: w.first, last: w.last, email: w.email,
-        qty: w.qty, price: lastPrice(w.showId), paid: false, printed: false, handed: false, sell: false,
+        qty: w.qty, price: w.wantPrice != null ? w.wantPrice : lastPrice(w.showId), priceId: w.priceId,
+        paid: false, printed: false, given: false, sell: false, outside: false,
         notes: w.notes, created: Date.now()
       };
       rec.personId = upsertPerson(rec);
@@ -747,7 +1353,7 @@
   }
 
   function lastPrice(showId) {
-    var list = ticketsFor(showId).sort(function (a, b) { return b.created - a.created; });
+    var list = ticketsFor(showId).filter(function (t) { return !t.outside; }).sort(function (a, b) { return b.created - a.created; });
     return list.length ? list[0].price : 0;
   }
 
@@ -763,19 +1369,21 @@
       '<a class="btn ghost" href="#/show/' + h(id) + '">Done</a></div>' +
       '<article class="print-sheet" id="printSheet">' +
       '<h2>' + h(s.name) + '</h2>' +
-      '<p class="p-when">' + h(when(s)) + (s.location ? ' · ' + h(s.location) : '') + '</p>' +
+      '<p class="p-when">' + h([when(s), where(s)].filter(Boolean).join(' · ')) + '</p>' +
       '<p class="p-tot">' + t.sold + ' tickets · Collected ' + money(t.collected) + ' · Owed ' + money(t.owed) +
-      ' · Printed ' + t.printed + ' · Handed out ' + t.handed + (t.sell ? ' · For sale ' + t.sell : '') + '</p>' +
-      (list.length ? '<table><thead><tr><th>Name</th><th>Email</th><th class="n">Qty</th><th class="n">Total</th><th class="c">Paid</th><th class="c">Printed</th><th class="c">Handed out</th><th>Notes</th></tr></thead><tbody>' +
+      ' · Printed ' + t.printed + ' · Given out ' + t.given + (t.sell ? ' · For sale ' + t.sell : '') + '</p>' +
+      (list.length ? '<table><thead><tr><th>Name</th><th>Email</th><th class="n">Qty</th><th>Price</th><th class="n">Total</th><th class="c">Paid</th><th class="c">Printed</th><th class="c">Given out</th><th>Notes</th></tr></thead><tbody>' +
         list.map(function (x) {
-          return '<tr><td>' + h(x.last ? x.last + ', ' + x.first : x.first) + (x.sell ? '<div class="p-sell">Wants to sell</div>' : '') + '</td><td class="em">' + h(x.email) + '</td><td class="n">' + x.qty +
-            '</td><td class="n">' + money(x.qty * x.price) + '</td><td class="c">' + mark(x.paid) + '</td><td class="c">' + mark(x.printed) +
-            '</td><td class="c">' + mark(x.handed) + '</td><td>' + h(x.notes) + '</td></tr>';
+          var lvl = priceLevel(s, x.priceId);
+          return '<tr><td>' + h(x.last ? x.last + ', ' + x.first : x.first) + (x.sell ? '<div class="p-sell">Wants to sell' + (x.outside ? ', bought elsewhere' : '') + '</div>' : '') +
+            '</td><td class="em">' + h(x.email) + '</td><td class="n">' + x.qty + '</td><td>' + h(lvl ? levelText(lvl) : money(x.price)) +
+            '</td><td class="n">' + money(x.qty * x.price) + '</td><td class="c">' + (x.outside ? '' : mark(x.paid)) + '</td><td class="c">' + (x.outside ? '' : mark(x.printed)) +
+            '</td><td class="c">' + (x.outside ? '' : mark(x.given)) + '</td><td>' + h(x.notes) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p>No tickets.</p>') +
-      (waits.length ? '<h3>Waitlist</h3><table class="p-wait"><thead><tr><th class="n">#</th><th>Name</th><th>Email</th><th class="n">Wants</th><th>Added</th><th>Status</th></tr></thead><tbody>' +
+      (waits.length ? '<h3>Waitlist</h3><table class="p-wait"><thead><tr><th class="n">#</th><th>Name</th><th>Email</th><th class="n">Wants</th><th>Price</th><th>Added</th><th>Status</th></tr></thead><tbody>' +
         waits.map(function (w, i) {
           return '<tr><td class="n">' + (i + 1) + '</td><td>' + h(fullName(w)) + '</td><td class="em">' + h(w.email) + '</td><td class="n">' + w.qty +
-            '</td><td>' + h(fmtDate(w.added, false)) + '</td><td>' + WAIT_STATUS[w.status] + (w.status === 'offered' && w.offered ? ' ' + h(fmtDate(w.offered, false)) : '') + '</td></tr>';
+            '</td><td>' + h(wantText(w)) + '</td><td>' + h(fmtDate(w.added, false)) + '</td><td>' + WAIT_STATUS[w.status] + (w.status === 'offered' && w.offered ? ' ' + h(fmtDate(w.offered, false)) : '') + '</td></tr>';
         }).join('') + '</tbody></table>' : '') +
       '</article>';
     app.querySelector('[data-act=print]').onclick = function () { window.print(); };
@@ -783,9 +1391,10 @@
 
   function screenPeople() {
     chrome({ title: 'People', tab: 'people' });
-    var html = '<div class="actions-top"><a class="btn wide" href="#/person/new">Add a person</a></div>';
+    var html = '<div class="actions-top split"><a class="btn" href="#/person/new">Add a person</a>' +
+      '<button class="btn" type="button" data-act="import">Import people</button></div>';
     if (!db.people.length) {
-      html += '<div class="empty small"><p>No people yet. They appear here as you add tickets.</p></div>';
+      html += '<div class="empty small"><p>No people yet. They appear here as you add tickets, or import a list.</p></div>';
       app.innerHTML = html;
       return;
     }
@@ -877,6 +1486,9 @@
     html += '<section class="panel"><h2>Restore</h2>' +
       '<p class="muted">Load a backup file. This replaces what is in the app now.</p>' +
       '<button class="btn wide" data-act="restore">Restore from file</button></section>';
+    html += '<section class="panel"><h2>Import people</h2>' +
+      '<p class="muted">Names and emails from a spreadsheet (Excel or CSV) or contacts exported as vCard.</p>' +
+      '<button class="btn wide" data-act="import">Import people</button></section>';
     html += '<section class="panel"><h2>On this device</h2><ul class="facts">' +
       '<li><span>Shows</span><strong>' + db.shows.length + '</strong></li>' +
       '<li><span>Ticket entries</span><strong>' + db.tickets.length + '</strong></li>' +
@@ -892,7 +1504,7 @@
   function backup() {
     var stamp = todayStr();
     db.lastBackup = Date.now();
-    var payload = JSON.stringify({ app: 'Show Tickets', exported: new Date().toISOString(), version: 1, shows: db.shows, tickets: db.tickets, people: db.people, waitlist: db.waitlist }, null, 2);
+    var payload = JSON.stringify({ app: 'Show Tickets', exported: new Date().toISOString(), version: 1, shows: db.shows, tickets: db.tickets, people: db.people, waitlist: db.waitlist, venues: db.venues }, null, 2);
     var blob = new Blob([payload], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
@@ -932,6 +1544,291 @@
     r.readAsText(file);
   });
 
+  /* ---------- import people (CSV / TSV / vCard / Excel) ---------- */
+
+  var EMAIL_RE = /^[^\s@<>(),;:"\[\]]+@[^\s@<>(),;:"\[\]]+\.[A-Za-z]{2,}$/;
+  var pendingImport = null;
+
+  function tidyName(t) {
+    t = str(t).replace(/\s+/g, ' ').replace(/^"([^"]*)"$/, '$1').replace(/^'([^']*)'$/, '$1');
+    if (t && (t === t.toLowerCase() || t === t.toUpperCase()) && /[a-z]/i.test(t)) {
+      t = t.toLowerCase().replace(/(^|[\s\-'])([a-zà-þ])/g, function (m, a, b) { return a + b.toUpperCase(); });
+    }
+    return t;
+  }
+  function splitName(full) {
+    full = str(full).replace(/\s+/g, ' ');
+    if (!full) return { first: '', last: '' };
+    var comma = full.match(/^([^,]+),\s*(.+)$/);
+    if (comma && !/^(jr|sr|ii|iii|iv)\.?$/i.test(comma[2])) return { first: tidyName(comma[2]), last: tidyName(comma[1]) };
+    var w = full.split(' ').filter(function (x, i, all) { return !(i === 0 && all.length > 1 && /^(mr|mrs|ms|miss|mx|dr|prof)\.?$/i.test(x)); });
+    if (w.length === 1) return { first: tidyName(w[0]), last: '' };
+    var lastN = /^(jr|sr|ii|iii|iv)\.?$/i.test(w[w.length - 1]) && w.length > 2 ? 2 : 1;
+    return { first: tidyName(w.slice(0, w.length - lastN).join(' ')), last: tidyName(w.slice(w.length - lastN).join(' ')) };
+  }
+  // "Jane Doe <jane@x.com>", "mailto:jane@x.com", "a@x.com; b@y.com" -> { email, name }
+  function pullEmail(cell) {
+    var t = str(cell).replace(/mailto:/ig, '');
+    var m = t.match(/[^\s<>(),;:"'\[\]]+@[^\s<>(),;:"'\[\]]+/);
+    if (!m) return { email: '', raw: t, name: '' };
+    var email = m[0].replace(/[.]+$/, '').toLowerCase();
+    var name = t.indexOf('<') > 0 ? str(t.slice(0, t.indexOf('<'))).replace(/^["']|["']$/g, '') : '';
+    return { email: email, raw: t, name: name };
+  }
+
+  function parseDelimited(text) {
+    var first = text.split('\n')[0] || '';
+    var counts = { '\t': 0, ',': 0, ';': 0 }, q = false;
+    for (var i = 0; i < first.length; i++) {
+      var c = first[i];
+      if (c === '"') q = !q;
+      else if (!q && counts[c] !== undefined) counts[c]++;
+    }
+    var sep = counts['\t'] ? '\t' : counts[';'] > counts[','] ? ';' : ',';
+    var rows = [], row = [], cell = '', inQ = false;
+    for (var j = 0; j < text.length; j++) {
+      var ch = text[j];
+      if (inQ) {
+        if (ch === '"') { if (text[j + 1] === '"') { cell += '"'; j++; } else inQ = false; }
+        else cell += ch;
+      } else if (ch === '"' && !str(cell)) { inQ = true; cell = ''; }
+      else if (ch === sep) { row.push(cell); cell = ''; }
+      else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else if (ch !== '\r') cell += ch;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  function headerKind(cell) {
+    var k = str(cell).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!k) return '';
+    if (/mail/.test(k)) return /type|label|status|opt|consent|sent|valid/.test(k) ? '' : 'email';
+    if (/^(first|fname|given|forename|first ?name|given ?name|firstname|givenname|preferred ?name|nick ?name)$/.test(k) || /\b(first|given) ?name\b/.test(k)) return 'first';
+    if (/^(last|lname|surname|family|last ?name|family ?name|lastname)$/.test(k) || /\b(last|family) ?name\b|\bsurname\b/.test(k)) return 'last';
+    if (/\bname\b|^(contact|member|guest|attendee|person|who|patron)s?$/.test(k) && !/middle|user|file|company|org|phonetic|maiden|business|show|event|nick/.test(k)) return 'full';
+    return '';
+  }
+  // rows (arrays of cells) -> [{ first, last, email, raw }]
+  function rowsToPeople(rows) {
+    rows = rows.map(function (r) { return r.map(function (c) { return c == null ? '' : String(c); }); })
+      .filter(function (r) { return r.some(function (c) { return str(c); }); });
+    var map = null, start = 0;
+    for (var i = 0; i < Math.min(3, rows.length) && !map; i++) {
+      var m = { first: -1, last: -1, full: -1, email: -1 }, hits = 0;
+      if (rows[i].some(function (c) { return EMAIL_RE.test(pullEmail(c).email); })) continue;
+      rows[i].forEach(function (c, ci) {
+        var kind = headerKind(c);
+        if (kind && m[kind] < 0) { m[kind] = ci; hits++; }
+      });
+      if (hits && (m.email >= 0 || m.full >= 0 || m.first >= 0)) { map = m; start = i + 1; }
+    }
+    if (!map) { // no header row: the column with the most @ is the email, the first other text column the name
+      map = { first: -1, last: -1, full: -1, email: -1 };
+      var width = Math.max.apply(null, rows.map(function (r) { return r.length; }).concat([0]));
+      var best = -1, bestN = 0;
+      for (var c = 0; c < width; c++) {
+        var n = rows.filter(function (r) { return /@/.test(r[c] || ''); }).length;
+        if (n > bestN) { bestN = n; best = c; }
+      }
+      map.email = best;
+      for (var c2 = 0; c2 < width; c2++) {
+        if (c2 !== best && rows.some(function (r) { return /[a-z]/i.test(r[c2] || ''); })) { map.full = c2; break; }
+      }
+    }
+    return rows.slice(start).map(function (r) {
+      var e = map.email >= 0 ? pullEmail(r[map.email]) : { email: '', raw: '', name: '' };
+      if (!e.email) { // email in some other column?
+        for (var k = 0; k < r.length && !e.email; k++) if (/@/.test(r[k])) e = pullEmail(r[k]);
+      }
+      var first = map.first >= 0 ? tidyName(r[map.first]) : '';
+      var last = map.last >= 0 ? tidyName(r[map.last]) : '';
+      if (!first && !last) {
+        var nm = splitName(map.full >= 0 ? r[map.full] : e.name);
+        first = nm.first; last = nm.last;
+      }
+      return { first: first, last: last, email: e.email, raw: r.map(str).filter(Boolean).join(', ') };
+    });
+  }
+
+  function parseVCards(text) {
+    var lines = text.replace(/\r\n?/g, '\n').replace(/=\n/g, '=\u0000').replace(/\n[ \t]/g, '').split('\n');
+    var out = [], cur = null;
+    function unesc(v) { return v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1'); }
+    function qp(v) {
+      v = v.replace(/=\u0000/g, '');
+      try { return decodeURIComponent(v.replace(/%/g, '%25').replace(/=([0-9A-F]{2})/gi, '%$1')); }
+      catch (e) { return v.replace(/=([0-9A-F]{2})/gi, function (m, x) { return String.fromCharCode(parseInt(x, 16)); }); }
+    }
+    lines.forEach(function (line) {
+      line = line.replace(/=\u0000/g, '=\u0000');
+      if (/^BEGIN:VCARD/i.test(line)) { cur = { n: null, fn: '', org: '', emails: [] }; return; }
+      if (/^END:VCARD/i.test(line)) { if (cur) out.push(cur); cur = null; return; }
+      if (!cur) return;
+      var idx = line.indexOf(':');
+      if (idx < 0) return;
+      var key = line.slice(0, idx).split(';'), val = line.slice(idx + 1);
+      var prop = key[0].replace(/^item\d+\./i, '').toUpperCase(), params = key.slice(1).join(';').toUpperCase();
+      if (/QUOTED-PRINTABLE/.test(params)) val = qp(val);
+      else val = val.replace(/=\u0000/g, '=');
+      if (prop === 'N') cur.n = val.split(/(?<!\\);/).map(unesc);
+      else if (prop === 'FN') cur.fn = unesc(val);
+      else if (prop === 'ORG') cur.org = unesc(val.split(/(?<!\\);/)[0]);
+      else if (prop === 'EMAIL') cur.emails.push({ v: str(unesc(val)), pref: /PREF/.test(params) });
+    });
+    return out.map(function (c) {
+      var first = c.n ? tidyName(c.n[1]) : '', last = c.n ? tidyName(c.n[0]) : '';
+      if (!first && !last) { var s = splitName(c.fn || c.org); first = s.first; last = s.last; }
+      var em = c.emails.filter(function (e) { return e.pref; })[0] || c.emails[0];
+      return { first: first, last: last, email: em ? pullEmail(em.v).email : '', raw: c.fn || [first, last].join(' ') || c.org };
+    });
+  }
+
+  function loadXLSX() {
+    if (window.XLSX && window.XLSX.read) return Promise.resolve(window.XLSX);
+    return new Promise(function (resolve, reject) {
+      var sc = document.createElement('script');
+      sc.src = 'xlsx.mini.min.js?v=0.20.3';
+      sc.onload = function () { if (window.XLSX && window.XLSX.read) resolve(window.XLSX); else reject(new Error('no parser')); };
+      sc.onerror = function () { reject(new Error('missing xlsx.mini.min.js')); };
+      document.head.appendChild(sc);
+    });
+  }
+  function sheetRows(buf) {
+    return loadXLSX().then(function (X) {
+      var wb = X.read(new Uint8Array(buf), { type: 'array' });
+      var all = wb.SheetNames.map(function (n) {
+        return X.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: false, blankrows: false });
+      });
+      return all.filter(function (rows) { return rows.some(function (r) { return r.some(function (c) { return /@/.test(String(c)); }); }); })[0] || all[0] || [];
+    });
+  }
+  function decodeText(buf) {
+    var u8 = new Uint8Array(buf);
+    if (u8[0] === 0xFF && u8[1] === 0xFE) return new TextDecoder('utf-16le').decode(u8.subarray(2));
+    if (u8[0] === 0xFE && u8[1] === 0xFF) return new TextDecoder('utf-16be').decode(u8.subarray(2));
+    var t = new TextDecoder('utf-8').decode(u8);
+    if (t.indexOf('�') !== -1) { try { t = new TextDecoder('windows-1252').decode(u8); } catch (e) { /* keep utf-8 */ } }
+    return t.replace(/^﻿/, '');
+  }
+  // File -> Promise of [{ first, last, email, raw }]
+  function readPeopleFile(file) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = function () { reject(new Error('read')); };
+      r.readAsArrayBuffer(file);
+    }).then(function (buf) {
+      var u8 = new Uint8Array(buf);
+      var isZip = u8[0] === 0x50 && u8[1] === 0x4B, isOle = u8[0] === 0xD0 && u8[1] === 0xCF;
+      if (isZip || isOle || /\.(xlsx|xlsm|xls|ods)$/i.test(file.name)) return sheetRows(buf).then(rowsToPeople);
+      var text = decodeText(buf);
+      if (/BEGIN:VCARD/i.test(text)) return parseVCards(text);
+      return rowsToPeople(parseDelimited(text));
+    });
+  }
+
+  // Sort rows into new / already known / skipped, without changing anything.
+  function planImport(rows, fileName) {
+    var plan = { file: fileName, add: [], known: [], skip: [] };
+    var byEmail = {}, inFile = {};
+    db.people.forEach(function (p) { if (p.email) byEmail[p.email.toLowerCase()] = p; });
+    rows.forEach(function (r) {
+      if (!r.email) { if (r.first || r.last || r.raw) plan.skip.push({ row: r, why: 'No email' }); return; }
+      if (!EMAIL_RE.test(r.email)) { plan.skip.push({ row: r, why: 'Email not valid' }); return; }
+      var k = r.email.toLowerCase();
+      if (inFile[k]) { // same email twice in the file: keep one, fill its blank names
+        var x = inFile[k];
+        if (!x.row.first) x.row.first = r.first;
+        if (!x.row.last) x.row.last = r.last;
+        return;
+      }
+      var p = byEmail[k];
+      if (!p) { // a known person with this exact name and no email yet
+        p = db.people.filter(function (q) { return !q.email && (r.first || r.last) && samePerson(q, r.first, r.last); })[0];
+      }
+      var entry = { row: r, person: p || null };
+      inFile[k] = entry;
+      (p ? plan.known : plan.add).push(entry);
+    });
+    return plan;
+  }
+  function knownChanges(e) {
+    var p = e.person, r = e.row, out = [];
+    if (!p.first && r.first) out.push('first name');
+    if (!p.last && r.last) out.push('last name');
+    if (!p.email) out.push('email');
+    return out;
+  }
+  function applyImport(plan) {
+    var added = 0, updated = 0;
+    plan.add.forEach(function (e) {
+      db.people.push({ id: uid(), first: e.row.first, last: e.row.last, email: e.row.email });
+      added++;
+    });
+    plan.known.forEach(function (e) {
+      var p = e.person, ch = false;
+      if (!p.first && e.row.first) { p.first = e.row.first; ch = true; }
+      if (!p.last && e.row.last) { p.last = e.row.last; ch = true; }
+      if (!p.email) { p.email = e.row.email; ch = true; }
+      if (ch) updated++;
+    });
+    if (added || updated) changed();
+    return { added: added, updated: updated };
+  }
+
+  var importInput = document.getElementById('importFile');
+  importInput.addEventListener('change', function () {
+    var file = importInput.files && importInput.files[0];
+    importInput.value = '';
+    if (!file) return;
+    toast('Reading ' + file.name + '…');
+    readPeopleFile(file).then(function (rows) {
+      if (!rows.length) { toast('No people found in that file'); return; }
+      document.getElementById('toast').classList.remove('on');
+      pendingImport = planImport(rows, file.name);
+      if (location.hash === '#/import') route(); else go('#/import');
+    }, function (e) {
+      toast(/xlsx/.test(String(e && e.message)) ? 'Excel files need xlsx.mini.min.js next to the app' : 'Could not read that file');
+    });
+  });
+
+  function screenImport() {
+    var plan = pendingImport;
+    if (!plan) return go('#/people', true);
+    chrome({ title: 'Import people', back: '#/people', backLabel: 'People', tab: 'people' });
+    var updates = plan.known.filter(function (e) { return knownChanges(e).length; }).length;
+    function item(e, note) {
+      var r = e.row;
+      return '<li><span class="p-name">' + h(fullName(r)) + '</span><span class="p-email">' + h(r.email) + '</span>' +
+        (note ? '<span class="p-count">' + h(note) + '</span>' : '') + '</li>';
+    }
+    var cap = 200;
+    var html = '<p class="form-for" id="importFileName">' + h(plan.file) + '</p>' +
+      '<section class="totals imp-totals" aria-label="Import summary">' +
+      stat('New', plan.add.length, plan.add.length ? 'good' : '') +
+      stat('Already known', plan.known.length) +
+      stat('Skipped', plan.skip.length, plan.skip.length ? 'warn' : '') + '</section>' +
+      '<div class="actions-top split"><button class="btn primary" data-act="do-import"' + (plan.add.length || updates ? '' : ' disabled') + '>Import</button>' +
+      '<button class="btn ghost" data-act="cancel-import">Cancel</button></div>';
+    if (plan.add.length) {
+      html += '<h2 class="section">New</h2><ul class="people imp" id="impNew">' + plan.add.slice(0, cap).map(function (e) { return item(e); }).join('') +
+        (plan.add.length > cap ? '<li class="none">and ' + (plan.add.length - cap) + ' more</li>' : '') + '</ul>';
+    }
+    if (plan.known.length) {
+      html += '<h2 class="section">Already known</h2><ul class="people imp" id="impKnown">' + plan.known.slice(0, cap).map(function (e) {
+        var ch = knownChanges(e);
+        return item({ row: { first: e.person.first || e.row.first, last: e.person.last || e.row.last, email: e.person.email || e.row.email } }, ch.length ? 'adds ' + ch.join(', ') : 'no change');
+      }).join('') + '</ul>';
+    }
+    if (plan.skip.length) {
+      html += '<h2 class="section">Skipped</h2><ul class="people imp skip" id="impSkip">' + plan.skip.slice(0, cap).map(function (s) {
+        return '<li><span class="p-name">' + h(shorten(s.row.raw || fullName(s.row), 70)) + '</span><span class="p-count">' + h(s.why) + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    app.innerHTML = html;
+  }
+
   /* ---------- clipboard ---------- */
 
   function copyText(text) {
@@ -958,11 +1855,29 @@
 
   app.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act],[data-toggle],[data-filter]');
+    var menu = document.getElementById('addMenu');
+    if (menu && !menu.hidden && !e.target.closest('.add-wrap')) {
+      menu.hidden = true;
+      app.querySelector('[data-act=add-menu]').setAttribute('aria-expanded', 'false');
+    }
     if (!el) return;
     var act = el.getAttribute('data-act');
+    if (act === 'add-menu' && menu) {
+      menu.hidden = !menu.hidden;
+      el.setAttribute('aria-expanded', String(!menu.hidden));
+      return;
+    }
     if (act === 'backup') return backup();
     if (act === 'snooze') { db.snoozeUntil = Date.now() + 3 * DAY; persist(); var n = document.getElementById('backupNotice'); if (n) n.remove(); return; }
     if (act === 'restore') return fileInput.click();
+    if (act === 'import') return importInput.click();
+    if (act === 'cancel-import') { pendingImport = null; return go('#/people', true); }
+    if (act === 'do-import' && pendingImport) {
+      var res = applyImport(pendingImport);
+      pendingImport = null;
+      toast('Imported ' + res.added + (res.added === 1 ? ' person' : ' people') + (res.updated ? ', updated ' + res.updated : ''));
+      return go('#/people', true);
+    }
     if (act === 'erase') {
       if (!confirm('Erase all shows, tickets and people from this device?')) return;
       if (!confirm('Are you sure? This cannot be undone unless you have a backup file.')) return;
@@ -970,7 +1885,7 @@
     }
     var showId = currentShowId();
     if (act === 'copy-unpaid' && showId) {
-      var emails = uniqueEmails(ticketsFor(showId).filter(function (x) { return !x.paid; }));
+      var emails = uniqueEmails(ticketsFor(showId).filter(function (x) { return !x.paid && !x.outside; }));
       if (!emails.length) return toast('No unpaid emails');
       var text = emails.join(', ');
       copyText(text).then(function (ok) {
@@ -1059,9 +1974,11 @@
       if (parts[2] === 'print') return screenPrint(parts[1]);
       if (parts[2] === 'wait') return screenWaitForm(parts[1], parts[3] === 'new' ? null : parts[3]);
       if (parts[2] === 'ticket') return screenTicketForm(parts[1], parts[3] === 'new' ? null : parts[3]);
+      if (parts[2] === 'sell') return parts[3] === 'new' ? screenTicketForm(parts[1], null, 'outside') : screenSell(parts[1]);
       return screenShow(parts[1]);
     }
     if (a === 'people') return screenPeople();
+    if (a === 'import') return screenImport();
     if (a === 'person' && parts[1]) return screenPerson(parts[1]);
     if (a === 'more') return screenMore();
     return screenShows();
