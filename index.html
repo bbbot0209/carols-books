@@ -50,6 +50,7 @@
   label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
   form input,form select,form textarea{display:block;width:100%;max-width:100%;min-width:0;-webkit-appearance:none;appearance:none;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:16px;background:#fff;color:var(--ink);font-family:inherit}
   form input[type=month],form input[type=date]{min-height:44px;text-align:left}
+  form select{background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23888'/%3E%3C/svg%3E") no-repeat right 10px center;padding-right:26px;min-height:44px}form input.try{min-height:44px}
   textarea{min-height:90px}
   .row{display:flex;gap:10px}.row>div{flex:1;min-width:0}
   .seg{display:flex;gap:6px}.seg button{flex:1;padding:9px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:15px;color:var(--ink)}
@@ -95,7 +96,7 @@
   .fi select,.fi input{box-sizing:border-box;height:38px;padding:0 6px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:16px;color:var(--ink);font-family:inherit}
   .fline .fi{margin:0;padding:0;font-weight:400}
   .fi select{-webkit-appearance:none;appearance:none;padding-right:22px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23888'/%3E%3C/svg%3E") no-repeat right 8px center}
-  .fi input.fpy{width:62px}.fi input[type=date]{-webkit-appearance:none;appearance:none;width:132px}
+  .fi input.fpy,.fi input.fmy{width:62px}.fi input[type=date]{-webkit-appearance:none;appearance:none;width:132px}
   .fline .flbl{flex:0 0 auto;align-self:flex-end;line-height:38px;font-weight:600;font-size:15px;color:var(--ink);padding-right:2px}
   .fline .fclr{flex:0 0 auto;align-self:flex-end;border:0;background:none;color:var(--acc2);text-decoration:underline;font-size:14px;padding:8px 2px}
   .fp{padding:0 12px 10px}
@@ -164,7 +165,7 @@
 <dialog id="dlg"><form id="f" method="dialog" autocomplete="off"></form></dialog>
 <dialog id="sh" class="sm"></dialog>
 <div id="pv"></div>
-<script src="common.js?v=20261116a"></script>
+<script src="common.js?v=20261202a"></script>
 
 <script>
 const KEY='carol-books-v1',VKEY='carol-books-view';
@@ -201,7 +202,7 @@ const groupNames=()=>db.groups.map(g=>g.name).filter(Boolean);
 const allGroupNames=()=>[...new Set([...groupNames(),...db.books.flatMap(gsOf)])];   // groups screen + any typed on a book
 
 // ---------- views (filters) ----------
-const BLANK={status:'',group:'',pubQ:'',pubY:'',recQ:'',recD:'',readQ:'',readD:'',cat:'',q:''};
+const BLANK={status:'',group:'',pubQ:'',pubY:'',recQ:'',recD:'',readQ:'',readD:'',monM:'',monY:'',cat:'',q:''};
 let view={...BLANK,...(JSON.parse(localStorage.getItem(VKEY)||'null')||{})},viewName='';
 const saveView=()=>localStorage.setItem(VKEY,JSON.stringify(view));
 // 'on'; old YYYY-MM dates match any day of that month. 'on or before'/'on or after' (Carol 11/13) include that day.
@@ -213,6 +214,11 @@ const hasSt=(b,s)=>b.status===s||gsOf(b).some(g=>gstOf(b,g)===s);
 // The status a book is shown/sorted under in the current view.
 const stOf=(b,v=view)=>v.group&&gsOf(b).includes(v.group)?gstOf(b,v.group):v.status&&hasSt(b,v.status)?v.status:b.status;
 const STOP=new Set(['the','a','an','of','and']);
+// Month filter (Carol 12/2): month + optional year (blank = this year). Matches a read book whose date read is in that
+// month (full or old YYYY-MM date) or a want book whose "Month to read" (b.readBy 'YYYY-MM') is that month.
+const MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const monY=v=>/^\d{4}$/.test(v.monY||'')?v.monY:String(new Date().getFullYear()),monOf=v=>`${monY(v)}-${v.monM}`;
+const inMon=(b,m)=>hasSt(b,'read')&&!!b.date&&(b.date===m||b.date.startsWith(m+'-'))||hasSt(b,'want')&&b.readBy===m;
 function matches(b,v=view){
   if(v.status&&(v.group?!gsOf(b).includes(v.group)||gstOf(b,v.group)!==v.status:!hasSt(b,v.status)))return false;
   if(v.group&&!gsOf(b).includes(v.group))return false;
@@ -220,6 +226,7 @@ function matches(b,v=view){
   if(v.pubQ&&/^\d{3,4}$/.test(v.pubY)){const y=parseInt(b.year);if(!y||!(v.pubQ==='before'?y<+v.pubY:v.pubQ==='after'?y>+v.pubY:y===+v.pubY))return false}
   if(v.recQ&&v.recD){if(!b.dateRec||!cmp(b.dateRec,v.recQ,v.recD))return false}
   if(v.readQ&&v.readD){if(!b.date||!cmp(b.date,v.readQ,v.readD))return false}
+  if(/^\d\d$/.test(v.monM||'')&&!inMon(b,monOf(v)))return false;
   // Search = every typed word starts a word in her own fields (title, author, recommended by, group, genre, notes).
   // Not the auto-filled blurb, and not mid-word: "Land" must not match "island" in a description (Carol 11/8).
   // Little words ("The City of Thieves") are ignored unless they're all she typed — titles are stored without them.
@@ -233,11 +240,12 @@ function describe(v=view){
   if(v.pubQ&&v.pubY)p.push(`published ${v.pubQ} ${v.pubY}`);
   if(v.recQ&&v.recD)p.push(`recommended ${v.recQ} ${fmtDate(v.recD)}`);
   if(v.readQ&&v.readD)p.push(`read ${v.readQ} ${fmtDate(v.readD)}`);
+  if(/^\d\d$/.test(v.monM||''))p.push(`month ${MN[v.monM-1]} ${monY(v)}`);
   if(v.cat)p.push(v.cat);
   if(v.q)p.push(`“${v.q}”`);
   return p.join(' · ');
 }
-const extra=v=>[v.group,v.pubQ&&v.pubY,v.recQ&&v.recD,v.readQ&&v.readD,v.cat].filter(Boolean).length;
+const extra=v=>[v.group,v.pubQ&&v.pubY,v.recQ&&v.recD,v.readQ&&v.readD,v.monM,v.cat].filter(Boolean).length;
 // Default order = "Recently recommended" (Carol 11/13): newest date recommended first (common.js recentRec).
 // Cards or Table display (Carol 11/8: "each field is a column"). Table columns = the book fields, tap a header to sort.
 let disp={mode:'cards',k:'',dir:1,...(JSON.parse(localStorage.getItem('carol-books-disp')||'null')||{})};
@@ -268,6 +276,7 @@ function filterPanel(){
     <div class="fi"><span>Published</span><div>${sel('fpq',Q(['before','in','after']),view.pubQ)}<input class="fpy" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(view.pubY)}"></div></div>
     <div class="fi"><span>Recommended</span><div>${sel('frq',Q(DQ),view.recQ)}<input class="frd" type="date" value="${esc(view.recD)}"></div></div>
     <div class="fi"><span>Date read</span><div>${sel('fdq',Q(DQ),view.readQ)}<input class="fdd" type="date" value="${esc(view.readD)}"></div></div>
+    <div class="fi"><span>Month</span><div>${sel('fmm',[['','any'],...MN.map((m,i)=>[String(i+1).padStart(2,'0'),m])],view.monM)}<input class="fmy" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(view.monY)}"></div></div>
     <label class="fi"><span>Genre</span><select class="fc"><option value="">any</option>${Object.entries(GENRES).map(([c,gs])=>`<optgroup label="${c}"><option value="${c}"${view.cat===c?' selected':''}>All ${c.toLowerCase()}</option>${gs.map(g=>`<option${view.cat===g?' selected':''}>${g}</option>`).join('')}</optgroup>`).join('')}</select></label>
     ${n?'<button type="button" class="fclr">Clear</button>':''}
   </div>`;
@@ -276,8 +285,10 @@ function wireFilters(L){
   const d=L.querySelector('.fline');if(!d)return;const sx=d.scrollLeft;
   const set=(k,v)=>{view[k]=v;viewName='';saveView();render(true);const nd=L.querySelector('.fline');if(nd)nd.scrollLeft=sx};
   const on=(c,k,ev='change')=>{const el=d.querySelector(c);el.addEventListener(ev,()=>set(k,el.value))};
-  on('.fs','status');on('.fg','group');on('.fpq','pubQ');on('.frq','recQ');on('.fdq','readQ');on('.fc','cat');on('.frd','recD');on('.fdd','readD');
+  on('.fs','status');on('.fg','group');on('.fpq','pubQ');on('.frq','recQ');on('.fdq','readQ');on('.fc','cat');on('.frd','recD');on('.fdd','readD');on('.fmm','monM');
   const py=d.querySelector('.fpy');py.addEventListener('input',()=>{const v=py.value.replace(/\D/g,'').slice(0,4);if(v.length===4||!v){view.pubY=v;if(v&&!view.pubQ)view.pubQ='before';viewName='';saveView();render(true,'.fpy')}});
+  // Month's year (Carol 12/2): 4 digits or blank (= this year at match time).
+  const my=d.querySelector('.fmy');my.addEventListener('input',()=>{const v=my.value.replace(/\D/g,'').slice(0,4);if(v.length===4||!v){view.monY=v;viewName='';saveView();render(true,'.fmy')}});
   ['.frd','.fdd'].forEach((c,i)=>d.querySelector(c).addEventListener('change',()=>{const k=i?'readQ':'recQ';if(view[i?'readD':'recD']&&!view[k]){view[k]='after';saveView();render(true)}}));
   const c=d.querySelector('.fclr');if(c)c.onclick=()=>setView({q:view.q});
 }
@@ -353,6 +364,8 @@ function edit(eid,pre){
       <label>When it meets</label><input name="meets" value="${esc(it.meets)}" placeholder="2nd Tuesday">
       <label>Notes</label><textarea name="notes">${esc(it.notes)}</textarea>`;
   }else{
+    // Month to read (Carol 12/2): b.readBy 'YYYY-MM', shown while the book is Want to read (in any of its groups).
+    const rb=(/^\d{4}-\d{2}$/.test(it.readBy||'')?it.readBy:'').split('-'),want=gsOf(it).length?gsOf(it).some(g=>gstOf(it,g)==='want'):(it.status||st.status)==='want';
     const read=st.status==='read';st.groups=[...gsOf(it)];st.gst={...(it.gst||{})};const gpick=allGroupNames();
     f.innerHTML=`${bar(eid?'Edit book':'New book')}<div class="fb">
       <div class="stw"${st.groups.length?' hidden':''}><label>Status</label><div class="seg st">${['read','want'].map(s=>`<button type="button" data-s="${s}" class="${st.status===s?'on':''}">${STL[s]}</button>`).join('')}</div></div>
@@ -361,6 +374,7 @@ function edit(eid,pre){
       <label>Year published</label><input name="year" inputmode="numeric" maxlength="4" value="${esc(it.year)}">
       <div class="row"><div style="flex:3"><label>Recommended by</label><input name="by" value="${esc(it.by)}"></div><div style="flex:2"><label>Date recommended</label><input name="dateRec" type="date" value="${esc(it.dateRec??(!eid&&!read?today():''))}"></div></div>
       <div class="row"><div><label>Category</label><input name="cat" value="${esc(it.cat)}" placeholder="Fills in automatically"></div><div style="flex:2"><label>Genre</label><input name="genre" value="${esc(it.genre)}" placeholder="Fills in automatically"></div></div>
+      <div class="tr"${want?'':' hidden'}><label>Month to read</label><div class="row"><div style="flex:2">${sel('trm',[['','—'],...MN.map((m,i)=>[String(i+1).padStart(2,'0'),m])],rb[1]||'')}</div><div><input class="try" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(rb[0]||'')}"></div></div></div>
       <div class="rd"${read?'':' hidden'}><label>Date read</label><input name="date" type="date" value="${esc(/^\d{4}-\d{2}$/.test(it.date||'')?it.date+'-01':it.date)}">
       <label>My rating</label><div class="rate">${[1,2,3,4,5].map(n=>`<button type="button" data-n="${n}" class="${(it.rating||0)>=n?'on':''}">★</button>`).join('')}</div></div>
       <label>Book groups</label>${gpick.length?`<div class="gpk">${gpick.map(g=>`<button type="button" class="${st.groups.includes(g)?'on':''}">${esc(g)}</button>`).join('')}</div>`:''}<div class="gsts"></div><input name="gnew" placeholder="${gpick.length?'Another group — type its name':'Group name'}">
@@ -377,6 +391,7 @@ function edit(eid,pre){
   const refresh=()=>{if(grp)return;const gw=f.querySelector('.gsts');
     gw.innerHTML=st.groups.map(g=>`<div class="gsr" data-g="${esc(g)}"><span>${esc(g)}</span><div class="seg">${['read','want'].map(s=>`<button type="button" data-s="${s}" class="${st.gst[g]===s?'on':''}">${STL[s]}</button>`).join('')}</div></div>`).join('');
     f.querySelector('.stw').hidden=!!st.groups.length;f.querySelectorAll('.st button').forEach(x=>x.classList.toggle('on',x.dataset.s===st.status));
+    f.querySelector('.tr').hidden=!(st.groups.length?st.groups.some(g=>st.gst[g]==='want'):st.status==='want');
     const rd=f.querySelector('.rd'),di=f.querySelector('[name=date]'),o=overall();if(rd.hidden!==(o!=='read')){rd.hidden=o!=='read';if(o==='read'&&!di.value)di.value=today()}};
   f.querySelectorAll('.st button').forEach(b=>b.onclick=()=>{st.status=b.dataset.s;refresh();
     const dr=f.querySelector('[name=dateRec]');if(!eid&&st.status==='want'&&!dr.value)dr.value=today()});
@@ -391,7 +406,9 @@ function edit(eid,pre){
   // Date read + rating stay stored on a book switched to Want (hidden, not erased), so switching back loses nothing.
   const collect=()=>{const o={...it,...Object.fromEntries(new FormData(f))};if(!grp){o.cat=normCat(o.cat);o.status=st.status;o.rating=st.rating;
     o.groups=[...new Set([...st.groups,...String(o.gnew||'').split(',').map(x=>x.trim()).filter(Boolean)])];delete o.gnew;delete o.group;
-    o.gst=Object.fromEntries(o.groups.map(g=>[g,okSt(st.gst[g])?st.gst[g]:st.status]));normGst(o)}return o};
+    o.gst=Object.fromEntries(o.groups.map(g=>[g,okSt(st.gst[g])?st.gst[g]:st.status]));normGst(o);
+    // Month to read: kept (hidden) when switched to Read, like date read; year left blank = this year.
+    const tm=f.querySelector('.trm').value,ty=f.querySelector('.try').value.replace(/\D/g,'');o.readBy=tm?`${/^\d{4}$/.test(ty)?ty:new Date().getFullYear()}-${tm}`:''}return o};
   f.querySelector('.cx').onclick=close;
   const del=f.querySelector('.del');if(del)del.onclick=()=>{if(confirm('Delete this?')){if(grp)db.groups=db.groups.filter(x=>x.id!==eid);else db.books=db.books.filter(x=>x.id!==eid);save();close();render()}};
   const shr=f.querySelector('.shr');if(shr)shr.onclick=()=>shareGroup(it);
