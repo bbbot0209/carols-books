@@ -580,3 +580,22 @@ body.sheet-open { overflow: hidden; }
 .btn.off { opacity: .45; }
 .p-levels { margin: 0 0 10px; font-size: 11pt; }
 @media print { .sheet-wrap, .soldout-mail { display: none !important; } }
+
+/* payment collection dates */
+.show-pay { color: var(--sage); font-size: 14px; font-weight: 600; margin-top: 2px; }
+.pay-dates { margin-top: 6px; font-size: 15px; }
+.pay-h { font-size: 14px; font-weight: 600; color: var(--soft); letter-spacing: .03em; }
+.pay-dates ul { list-style: none; margin: 2px 0 0; padding: 0; }
+.pay-dates li { padding: 2px 0; color: var(--ink); }
+.pay-dates li.past { color: var(--soft); text-decoration: line-through; opacity: .8; }
+.pay-edit { display: grid; gap: 8px; }
+.pay-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; grid-template-areas: "date x" "times times" "loc loc"; gap: 6px 8px; align-items: center; }
+.pay-row + .pay-row { padding-top: 10px; border-top: 1px dashed var(--line); }
+.pay-row > [name=payDate] { grid-area: date; }
+.pay-row > .lvl-x { grid-area: x; }
+.pay-row > .pay-times { grid-area: times; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pay-row > .pay-loc { grid-area: loc; }
+.pay-t { display: grid; gap: 2px; min-width: 0; font-size: 14px; color: var(--soft); }
+.pay-t input { color: var(--ink); }
+.nowrap { white-space: nowrap; }
+.p-pay { margin: 2px 0 2px; font-size: 14px; }

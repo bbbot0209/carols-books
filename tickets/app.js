@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261203c';
+  var VERSION = '20261203d';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -31,6 +31,7 @@
     s.shows = Array.isArray(d.shows) ? d.shows.filter(Boolean).map(function (x) {
       return {
         id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time) || defaultTime(str(x.date)), respondBy: str(x.respondBy), theatre: str(x.theatre), location: str(x.location),
+        payDates: payDatesVal(x.payDates),
         prices: Array.isArray(x.prices) ? x.prices.filter(Boolean).map(function (p) {
           return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label), count: countVal(p.count) };
         }) : null,
@@ -171,6 +172,56 @@
     if (!s.respondBy) return '';
     var past = s.respondBy < todayStr();
     return '<div class="show-respond' + (past ? ' past' : '') + '">Respond by ' + h(fmtDate(s.respondBy, s.respondBy.slice(0, 4) !== todayStr().slice(0, 4))) + '</div>';
+  }
+  // dates the payment collector is available: [{ date, start, end ("HH:MM" or ''), location }], sorted by date then time
+  function payDatesVal(v) {
+    function hm(t) { t = str(t); return /^\d{1,2}:\d{2}$/.test(t) ? (t.length === 4 ? '0' : '') + t : ''; }
+    return (Array.isArray(v) ? v : []).filter(function (c) { return c && /^\d{4}-\d{2}-\d{2}$/.test(str(c.date)); }).map(function (c) {
+      var start = hm(c.start), end = hm(c.end);
+      if (!start && end) { start = end; end = ''; }
+      return { date: str(c.date), start: start, end: end, location: str(c.location) };
+    }).sort(function (a, b) {
+      var ka = a.date + a.start, kb = b.date + b.start;
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+  }
+  // "6 PM", "6:30 PM"; a range shares its AM/PM when it can: "6–8 PM", "11 AM–1 PM"
+  function payTimes(c) {
+    function part(t) { var p = t.split(':'), hr = +p[0]; return { n: (hr % 12 || 12) + (p[1] === '00' ? '' : ':' + p[1]), ap: hr >= 12 ? 'PM' : 'AM' }; }
+    if (!c.start) return '';
+    var a = part(c.start);
+    if (!c.end) return a.n + ' ' + a.ap;
+    var b = part(c.end);
+    return (a.ap === b.ap ? a.n : a.n + ' ' + a.ap) + '–' + b.n + ' ' + b.ap;
+  }
+  function upcomingPay(s) {
+    var today = todayStr();
+    return s.payDates.filter(function (c) { return c.date >= today; });
+  }
+  function payText(c) {
+    return [fmtDate(c.date, c.date.slice(0, 4) !== todayStr().slice(0, 4)), payTimes(c), c.location].filter(Boolean).join(' · ');
+  }
+  // the same, as HTML: a time range never breaks across lines
+  function payHtml(c) {
+    var t = payTimes(c);
+    return [h(fmtDate(c.date, c.date.slice(0, 4) !== todayStr().slice(0, 4))), t ? '<span class="nowrap">' + h(t) + '</span>' : '', h(c.location)].filter(Boolean).join(' · ');
+  }
+  function payLine(s) {
+    var list = upcomingPay(s);
+    return list.length ? 'Payment can be made on: ' + list.map(payText).join('; ') : '';
+  }
+  // the show card: just the next date to come
+  function payNextHtml(s) {
+    var c = upcomingPay(s)[0];
+    return c ? '<div class="show-pay">Payment collection: ' + payHtml(c) + '</div>' : '';
+  }
+  // the show page: every date, past ones dimmed
+  function payDatesHtml(s) {
+    if (!s.payDates.length) return '';
+    var today = todayStr();
+    return '<div class="pay-dates" id="payDates"><span class="pay-h">Payment collection</span><ul>' + s.payDates.map(function (c) {
+      return '<li' + (c.date < today ? ' class="past"' : '') + '>' + payHtml(c) + '</li>';
+    }).join('') + '</ul></div>';
   }
   function todayStr() {
     var d = new Date();
@@ -352,7 +403,7 @@
       '<span class="stub-d">' + h(s.date ? +s.date.slice(8, 10) : '') + '</span></div>' +
       '<div class="show-body"><div class="show-name">' + h(s.name || 'Untitled show') + '</div>' +
       '<div class="show-when">' + h(when(s) || 'No date yet') + '</div>' +
-      whereHtml(s) + respondByHtml(s) +
+      whereHtml(s) + respondByHtml(s) + payNextHtml(s) +
       '<div class="show-meta">' + bits.join(' · ') + '</div></div></a>';
   }
 
@@ -420,7 +471,7 @@
 
     var html = '<section class="show-head">' +
       '<div class="show-when big">' + h(when(s) || 'No date yet') + '</div>' +
-      whereHtml(s) + respondByHtml(s) +
+      whereHtml(s) + respondByHtml(s) + payDatesHtml(s) +
       '<div class="tool-row">' +
       '<a class="btn small" href="#/show/' + h(id) + '/edit">Edit</a>' +
       '<a class="btn small" href="#/show/' + h(id) + '/duplicate">Duplicate</a>' +
@@ -573,8 +624,8 @@
     var s = id ? findShow(id) : null;
     if (id && !s) return go('#/', true);
     var dup = mode === 'duplicate';
-    var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, respondBy: dup ? '' : s.respondBy, theatre: s.theatre, location: s.location, prices: s.prices }
-      : { name: '', date: '', time: defaultTime(''), respondBy: '', theatre: '', location: '', prices: [] };
+    var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, respondBy: dup ? '' : s.respondBy, payDates: dup ? [] : s.payDates, theatre: s.theatre, location: s.location, prices: s.prices }
+      : { name: '', date: '', time: defaultTime(''), respondBy: '', payDates: [], theatre: '', location: '', prices: [] };
     var levels = data.prices.length ? data.prices : [{ id: '', amount: 0, label: '', count: null }];
     var title = dup ? 'Duplicate show' : s ? 'Edit show' : 'New show';
     chrome({ title: title, back: s ? '#/show/' + id : '#/', backLabel: s ? 'Show' : 'Shows', tab: 'shows' });
@@ -586,6 +637,9 @@
       field('Time', '<input type="time" name="time" value="' + h(data.time) + '">') +
       '</div>' +
       field('Respond by', '<input type="date" name="respondBy" value="' + h(data.respondBy) + '">') +
+      '<div class="field"><span class="label">Payment collection dates</span><div class="pay-edit" id="payEdit">' +
+      (data.payDates.length ? data.payDates : [{ date: '', start: '', end: '', location: '' }]).map(payRow).join('') + '</div>' +
+      '<button type="button" class="btn small add-level" data-act="add-pay">Add a date</button></div>' +
       acField('Theatre', 'f-theatre', '<input id="f-theatre" name="theatre" autocomplete="off" autocapitalize="words" value="' + h(data.theatre) + '">', 'theatreSug') +
       field('Address', '<input name="location" autocomplete="off" value="' + h(data.location) + '">') +
       '<div class="field"><span class="label">Prices</span><div class="levels-edit" id="levelsEdit">' +
@@ -598,12 +652,25 @@
     var f = document.getElementById('showForm');
     var place = showLookup(f);
     var box = document.getElementById('levelsEdit');
+    var payBox = document.getElementById('payEdit');
     // the time follows the day (3 PM Sunday, 2 PM otherwise) until it is set by hand
     var autoTime = f.time.value === defaultTime(s ? s.date : '');
     f.time.addEventListener('input', function () { autoTime = false; });
     f.date.addEventListener('change', function () { if (autoTime) f.time.value = defaultTime(f.date.value); });
     f.date.addEventListener('input', function () { if (autoTime) f.time.value = defaultTime(f.date.value); });
     f.addEventListener('click', function (e) {
+      var pb = e.target.closest('[data-act=add-pay],[data-act=del-pay]');
+      if (pb) {
+        if (pb.getAttribute('data-act') === 'add-pay') {
+          payBox.insertAdjacentHTML('beforeend', payRow({ date: '', start: '', end: '', location: '' }));
+          payBox.lastElementChild.querySelector('input').focus();
+        } else {
+          var prow = pb.closest('.pay-row');
+          if (payBox.children.length > 1) prow.remove();
+          else Array.prototype.forEach.call(prow.querySelectorAll('input'), function (i) { i.value = ''; });
+        }
+        return;
+      }
       var b = e.target.closest('[data-act=add-level],[data-act=del-level]');
       if (!b) return;
       if (b.getAttribute('data-act') === 'add-level') {
@@ -626,6 +693,7 @@
       var rec = (s && !dup) ? s : { id: uid(), created: Date.now() };
       rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value) || defaultTime(rec.date);
       rec.respondBy = str(f.respondBy.value);
+      rec.payDates = readPayDates(payBox);
       rec.theatre = str(f.theatre.value); rec.location = str(f.location.value);
       rec.prices = readLevels(box);
       if (!(s && !dup)) db.shows.push(rec);
@@ -655,6 +723,20 @@
       '<input class="lvl-label" name="lvlLabel" placeholder="Label (optional)" aria-label="Label" autocapitalize="words" value="' + h(label) + '">' +
       '<button type="button" class="lvl-x" data-act="del-level" aria-label="Remove this price">×</button>' +
       '<label class="lvl-count"><span>Tickets available</span><input name="lvlCount" type="number" inputmode="numeric" min="0" step="1" placeholder="No limit" value="' + h(count == null ? '' : count) + '"></label></div>';
+  }
+  function payRow(c) {
+    return '<div class="pay-row">' +
+      '<input type="date" name="payDate" aria-label="Date" value="' + h(c.date) + '">' +
+      '<button type="button" class="lvl-x" data-act="del-pay" aria-label="Remove this date">×</button>' +
+      '<div class="pay-times"><label class="pay-t pay-from"><span>From</span><input type="time" name="payStart" value="' + h(c.start) + '"></label>' +
+      '<label class="pay-t pay-to"><span>To</span><input type="time" name="payEnd" value="' + h(c.end) + '"></label></div>' +
+      '<input class="pay-loc" name="payLocation" placeholder="Location" aria-label="Location" autocapitalize="words" value="' + h(c.location) + '"></div>';
+  }
+  function readPayDates(box) {
+    return payDatesVal(Array.prototype.map.call(box.querySelectorAll('.pay-row'), function (r) {
+      return { date: r.querySelector('[name=payDate]').value, start: r.querySelector('[name=payStart]').value,
+        end: r.querySelector('[name=payEnd]').value, location: r.querySelector('[name=payLocation]').value };
+    }));
   }
   function readLevels(box) {
     var out = [];
@@ -1571,6 +1653,7 @@
     if (where(s)) lines.push('Where: ' + where(s));
     if (price) lines.push('Price: ' + money(price) + ' per ticket' + (lvl && lvl.label ? ' (' + lvl.label + ')' : ''));
     lines.push('You asked for: ' + w.qty + (w.qty === 1 ? ' ticket' : ' tickets') + (w.wantPrice != null ? ' at ' + wantText(w) : ''));
+    if (payLine(s)) lines.push(payLine(s));
     lines.push('', 'Would you like it? Please reply to let me know' + (s.respondBy ? ' by ' + fmtDate(s.respondBy) : '') + '.', '', 'Thank you');
     return 'mailto:' + encodeURIComponent(w.email).replace(/%40/g, '@') +
       '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(lines.join('\r\n'));
@@ -1631,7 +1714,8 @@
 
   // "Email these" on a show's chosen list: the people on it, Bcc
   function listMailBody(s) {
-    return ['Hello,', '', 'About ' + (s.name || 'the show') + ':', ''].concat(showLines(s), ['', '', 'Thank you']).join('\r\n');
+    var pay = view.filter === 'unpaid' ? payLine(s) : '';
+    return ['Hello,', '', 'About ' + (s.name || 'the show') + ':', ''].concat(showLines(s), pay ? ['', pay] : [], ['', '', 'Thank you']).join('\r\n');
   }
   function openListMail(s) {
     var people = listPeople(s.id).slice().sort(byName).map(function (x) { return { name: fullName(x), email: str(x.email) }; });
@@ -1800,6 +1884,7 @@
       '<article class="print-sheet" id="printSheet">' +
       '<h2>' + h(s.name) + '</h2>' +
       '<p class="p-when">' + h([when(s), where(s)].filter(Boolean).join(' · ')) + '</p>' +
+      (upcomingPay(s).length ? '<p class="p-pay" id="printPay">Payment collection: ' + h(upcomingPay(s).map(payText).join('; ')) + '</p>' : '') +
       (key !== 'all' ? '<p class="p-list" id="printList">' + h(listCount(key, key === 'waitlist' ? waits.length : list.length)) + '</p>' : '') +
       (key === 'waitlist' ? '' : '<p class="p-tot">' + t.sold + ' tickets · Collected ' + money(t.collected) + ' · Owed ' + money(t.owed) +
       ' · Printed ' + t.printed + ' · Given out ' + t.given + (t.sell ? ' · For sale ' + t.sell : '') + '</p>') +
