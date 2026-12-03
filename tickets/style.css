@@ -140,6 +140,8 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
 .show-where { color: var(--soft); font-size: 16px; }
 .show-addr { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
 .show-addr.solo { font-size: 16px; }
+.show-respond { color: var(--amber); font-size: 14px; font-weight: 600; margin-top: 2px; }
+.show-respond.past { color: var(--soft); text-decoration: line-through; }
 .show-meta { margin-top: 6px; color: var(--soft); font-size: 15px; }
 .owed { color: var(--amber); font-weight: 600; }
 .past .show-card { opacity: .78; }

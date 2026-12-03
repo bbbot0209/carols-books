@@ -3,9 +3,13 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261203a';
+  var VERSION = '20261203b';
   var DAY = 86400000;
-  var DEFAULT_TIME = '14:00'; // a show saved without a time is a 2:00 PM matinee
+  // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
+  function defaultTime(date) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+    return m && new Date(+m[1], m[2] - 1, +m[3]).getDay() === 0 ? '15:00' : '14:00';
+  }
   var WAIT_STATUS = { waiting: 'Waiting', offered: 'Offered', accepted: 'Accepted', declined: 'Declined' };
   var app = document.getElementById('app');
 
@@ -26,7 +30,7 @@
     if (!d || typeof d !== 'object') return s;
     s.shows = Array.isArray(d.shows) ? d.shows.filter(Boolean).map(function (x) {
       return {
-        id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time) || DEFAULT_TIME, theatre: str(x.theatre), location: str(x.location),
+        id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time) || defaultTime(str(x.date)), respondBy: str(x.respondBy), theatre: str(x.theatre), location: str(x.location),
         prices: Array.isArray(x.prices) ? x.prices.filter(Boolean).map(function (p) {
           return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label), count: countVal(p.count) };
         }) : null,
@@ -161,6 +165,11 @@
   function whereHtml(s) {
     return (s.theatre ? '<div class="show-where">' + h(s.theatre) + '</div>' : '') +
       (s.location ? '<div class="show-addr' + (s.theatre ? '' : ' solo') + '">' + h(s.location) + '</div>' : '');
+  }
+  function respondByHtml(s) {
+    if (!s.respondBy) return '';
+    var past = s.respondBy < todayStr();
+    return '<div class="show-respond' + (past ? ' past' : '') + '">Respond by ' + h(fmtDate(s.respondBy, s.respondBy.slice(0, 4) !== todayStr().slice(0, 4))) + '</div>';
   }
   function todayStr() {
     var d = new Date();
@@ -342,7 +351,7 @@
       '<span class="stub-d">' + h(s.date ? +s.date.slice(8, 10) : '') + '</span></div>' +
       '<div class="show-body"><div class="show-name">' + h(s.name || 'Untitled show') + '</div>' +
       '<div class="show-when">' + h(when(s) || 'No date yet') + '</div>' +
-      whereHtml(s) +
+      whereHtml(s) + respondByHtml(s) +
       '<div class="show-meta">' + bits.join(' · ') + '</div></div></a>';
   }
 
@@ -381,7 +390,7 @@
 
     var html = '<section class="show-head">' +
       '<div class="show-when big">' + h(when(s) || 'No date yet') + '</div>' +
-      whereHtml(s) +
+      whereHtml(s) + respondByHtml(s) +
       '<div class="tool-row">' +
       '<a class="btn small" href="#/show/' + h(id) + '/edit">Edit</a>' +
       '<a class="btn small" href="#/show/' + h(id) + '/duplicate">Duplicate</a>' +
@@ -533,8 +542,8 @@
     var s = id ? findShow(id) : null;
     if (id && !s) return go('#/', true);
     var dup = mode === 'duplicate';
-    var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, theatre: s.theatre, location: s.location, prices: s.prices }
-      : { name: '', date: '', time: DEFAULT_TIME, theatre: '', location: '', prices: [] };
+    var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, respondBy: dup ? '' : s.respondBy, theatre: s.theatre, location: s.location, prices: s.prices }
+      : { name: '', date: '', time: defaultTime(''), respondBy: '', theatre: '', location: '', prices: [] };
     var levels = data.prices.length ? data.prices : [{ id: '', amount: 0, label: '', count: null }];
     var title = dup ? 'Duplicate show' : s ? 'Edit show' : 'New show';
     chrome({ title: title, back: s ? '#/show/' + id : '#/', backLabel: s ? 'Show' : 'Shows', tab: 'shows' });
@@ -545,6 +554,7 @@
       field('Date', '<input type="date" name="date" value="' + h(data.date) + '">') +
       field('Time', '<input type="time" name="time" value="' + h(data.time) + '">') +
       '</div>' +
+      field('Respond by', '<input type="date" name="respondBy" value="' + h(data.respondBy) + '">') +
       acField('Theatre', 'f-theatre', '<input id="f-theatre" name="theatre" autocomplete="off" autocapitalize="words" value="' + h(data.theatre) + '">', 'theatreSug') +
       field('Address', '<input name="location" autocomplete="off" value="' + h(data.location) + '">') +
       '<div class="field"><span class="label">Prices</span><div class="levels-edit" id="levelsEdit">' +
@@ -557,6 +567,11 @@
     var f = document.getElementById('showForm');
     var place = showLookup(f);
     var box = document.getElementById('levelsEdit');
+    // the time follows the day (3 PM Sunday, 2 PM otherwise) until it is set by hand
+    var autoTime = f.time.value === defaultTime(s ? s.date : '');
+    f.time.addEventListener('input', function () { autoTime = false; });
+    f.date.addEventListener('change', function () { if (autoTime) f.time.value = defaultTime(f.date.value); });
+    f.date.addEventListener('input', function () { if (autoTime) f.time.value = defaultTime(f.date.value); });
     f.addEventListener('click', function (e) {
       var b = e.target.closest('[data-act=add-level],[data-act=del-level]');
       if (!b) return;
@@ -578,7 +593,8 @@
       var name = str(f.name.value);
       if (!name) { f.name.focus(); f.name.classList.add('bad'); toast('Please enter the name of the show'); return; }
       var rec = (s && !dup) ? s : { id: uid(), created: Date.now() };
-      rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value) || DEFAULT_TIME;
+      rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value) || defaultTime(rec.date);
+      rec.respondBy = str(f.respondBy.value);
       rec.theatre = str(f.theatre.value); rec.location = str(f.location.value);
       rec.prices = readLevels(box);
       if (!(s && !dup)) db.shows.push(rec);
@@ -1520,7 +1536,7 @@
     if (where(s)) lines.push('Where: ' + where(s));
     if (price) lines.push('Price: ' + money(price) + ' per ticket' + (lvl && lvl.label ? ' (' + lvl.label + ')' : ''));
     lines.push('You asked for: ' + w.qty + (w.qty === 1 ? ' ticket' : ' tickets') + (w.wantPrice != null ? ' at ' + wantText(w) : ''));
-    lines.push('', 'Would you like it? Please reply to let me know.', '', 'Thank you');
+    lines.push('', 'Would you like it? Please reply to let me know' + (s.respondBy ? ' by ' + fmtDate(s.respondBy) : '') + '.', '', 'Thank you');
     return 'mailto:' + encodeURIComponent(w.email).replace(/%40/g, '@') +
       '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(lines.join('\r\n'));
   }
