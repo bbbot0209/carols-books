@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261203b';
+  var VERSION = '20261203c';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -43,6 +43,7 @@
         first: str(t.first), last: str(t.last), email: str(t.email),
         qty: Math.max(1, Math.round(num(t.qty) || 1)), price: Math.max(0, num(t.price)),
         priceId: str(t.priceId), outside: !!t.outside, elsewhere: !!t.elsewhere,
+        responded: !!t.responded, confirmed: !!t.confirmed,
         paid: !!t.paid, printed: !!t.printed, given: !!(t.given || t.handed || t.handedOut), sell: !!t.sell,
         notes: str(t.notes), created: num(t.created) || Date.now()
       };
@@ -376,6 +377,35 @@
   }
 
   var view = { filter: 'all', search: '' };
+  // the "List" choices on a show page: [key, label, status field, wanted value]
+  var LISTS = [
+    ['all', 'All buyers'],
+    ['unresponded', 'Not yet responded', 'responded', false], ['responded', 'Responded', 'responded', true],
+    ['unconfirmed', 'Not yet confirmed', 'confirmed', false], ['confirmed', 'Confirmed', 'confirmed', true],
+    ['unpaid', 'Not yet paid', 'paid', false], ['paid', 'Paid', 'paid', true],
+    ['unprinted', 'Not yet printed', 'printed', false], ['printed', 'Printed', 'printed', true],
+    ['ungiven', 'Not yet given out', 'given', false], ['given', 'Given out', 'given', true],
+    ['sell', 'Wants to sell'], ['waitlist', 'Waitlist']
+  ];
+  function listOf(key) { return LISTS.filter(function (l) { return l[0] === key; })[0] || LISTS[0]; }
+  // does a ticket belong on a list? (bought-elsewhere entries have no statuses, so only show under All / Wants to sell)
+  function inList(t, key) {
+    var l = listOf(key);
+    if (l[0] === 'all') return true;
+    if (l[0] === 'sell') return t.sell;
+    if (l[0] === 'waitlist') return false;
+    return !t.outside && !!t[l[2]] === l[3];
+  }
+  function listCount(key, n) {
+    if (key === 'waitlist') return n + (n === 1 ? ' person' : ' people') + ' on the waitlist';
+    var out = n + (n === 1 ? ' buyer' : ' buyers');
+    if (key === 'sell') return out + (n === 1 ? ' wants to sell' : ' want to sell');
+    return key === 'all' ? out : out + ' ' + listOf(key)[1].toLowerCase();
+  }
+  // the people on the chosen list: tickets, or the active waitlist
+  function listPeople(showId) {
+    return view.filter === 'waitlist' ? activeWait(showId) : filteredTickets(showId);
+  }
   var pendingWait = null; // a buyer moved to the waitlist because their price ran out
   var lastShowId = null;
 
@@ -430,9 +460,9 @@
     if (all.length) {
       html += '<div class="find">' +
         '<input type="search" id="search" placeholder="Search names, emails, notes" value="' + h(view.search) + '" autocomplete="off" aria-label="Search tickets">' +
-        '<div class="chips" role="group" aria-label="Filter">' +
-        chip('all', 'All') + chip('unpaid', 'Not yet paid') + chip('unprinted', 'Not printed') + chip('ungiven', 'Not yet given out') + chip('sell', 'Wants to sell') +
-        '</div></div><div id="ticketList"></div>';
+        '<div class="list-pick"><label class="label" for="listFilter">List</label><select id="listFilter">' +
+        LISTS.map(function (l) { return '<option value="' + l[0] + '"' + (view.filter === l[0] ? ' selected' : '') + '>' + h(l[1]) + '</option>'; }).join('') +
+        '</select></div></div><div class="list-bar" id="listBar"></div><div id="ticketList"></div>';
     } else {
       html += '<div class="empty small"><p>No tickets yet.</p></div>';
     }
@@ -464,9 +494,6 @@
   function stat(label, value, cls) {
     return '<div class="stat ' + (cls || '') + '"><div class="stat-v">' + h(value) + '</div><div class="stat-l">' + h(label) + '</div></div>';
   }
-  function chip(key, label) {
-    return '<button type="button" class="chip' + (view.filter === key ? ' on' : '') + '" data-filter="' + key + '" aria-pressed="' + (view.filter === key) + '">' + label + '</button>';
-  }
 
   function uniqueEmails(list) {
     var seen = {}, out = [];
@@ -480,10 +507,7 @@
   function filteredTickets(showId) {
     var q = view.search.toLowerCase().split(/\s+/).filter(Boolean);
     return ticketsFor(showId).filter(function (t) {
-      if (view.filter === 'unpaid' && t.paid) return false;
-      if (view.filter === 'unprinted' && t.printed) return false;
-      if (view.filter === 'ungiven' && t.given) return false;
-      if (view.filter === 'sell' && !t.sell) return false;
+      if (!inList(t, view.filter)) return false;
       if (!q.length) return true;
       var hay = (t.first + ' ' + t.last + ' ' + t.email + ' ' + t.notes).toLowerCase();
       return q.every(function (w) { return hay.indexOf(w) !== -1; });
@@ -493,7 +517,13 @@
   function renderTickets(showId) {
     var box = document.getElementById('ticketList');
     if (!box) return;
-    var list = filteredTickets(showId);
+    var list = filteredTickets(showId), people = listPeople(showId);
+    var bar = document.getElementById('listBar');
+    if (bar) {
+      bar.innerHTML = '<span class="list-count" id="listCount">' + h(listCount(view.filter, people.length)) + '</span>' +
+        (view.filter !== 'all' ? '<button type="button" class="btn small" data-act="list-mail"' + (uniqueEmails(people).length ? '' : ' disabled') + '>Email these</button>' : '');
+    }
+    if (view.filter === 'waitlist') { box.innerHTML = ''; return; }
     if (!list.length) { box.innerHTML = '<p class="none">No matching tickets.</p>'; return; }
     var sm = saleMatches(showId);
     box.innerHTML = '<ul class="tickets">' + list.map(function (t) { return ticketRow(t, sm); }).join('') + '</ul>';
@@ -528,6 +558,7 @@
       (t.email ? '<div class="ticket-email">' + h(t.email) + '</div>' : '') +
       (t.notes ? '<div class="ticket-notes">' + h(t.notes) + '</div>' : '') +
       '</a>' + (t.outside ? '<div class="outside-note">Bought elsewhere</div>' : '<div class="toggles">' +
+      toggle(t, 'responded', 'Responded', 'Not yet responded') + toggle(t, 'confirmed', 'Confirmed', 'Not yet confirmed') +
       toggle(t, 'paid', 'Paid', 'Not yet paid') + toggle(t, 'printed', 'Printed', 'Not printed') + toggle(t, 'given', 'Given out', 'Not yet given out') + '</div>') +
       '</li>';
   }
@@ -666,7 +697,7 @@
     var outside = t ? t.outside : mode === 'outside';
     var recent = ticketsFor(showId).filter(function (x) { return !x.outside && priceLevel(s, x.priceId); }).sort(function (a, b) { return b.created - a.created; })[0];
     var d = t || { first: '', last: '', email: '', qty: 1, price: lastPrice(showId), priceId: recent ? recent.priceId : (s.prices[0] ? s.prices[0].id : ''),
-      paid: false, printed: false, given: false, sell: outside, notes: '', personId: '' };
+      responded: false, confirmed: false, paid: false, printed: false, given: false, sell: outside, notes: '', personId: '' };
     var sel = priceLevel(s, d.priceId) ? d.priceId : 'other';
     // a new buyer starts on a price that still has tickets
     if (!t && !outside && priceLevel(s, sel) && isSoldOut(s, priceLevel(s, sel))) {
@@ -683,6 +714,8 @@
       '<div class="avail-msg" id="availMsg" role="alert" hidden></div>' +
       '<div class="total-line">Total <strong id="totalOut"></strong></div>' +
       (outside ? '' :
+        segField('Responded', 'responded', d.responded, 'Not yet responded', 'Responded') +
+        segField('Confirmed', 'confirmed', d.confirmed, 'Not yet confirmed', 'Confirmed') +
         segField('Paid', 'paid', d.paid, 'Not yet paid', 'Paid') +
         segField('Given out', 'given', d.given, 'Not yet given out', 'Given out') +
         '<label class="check"><input type="checkbox" name="printed"' + (d.printed ? ' checked' : '') + '><span>Ticket printed</span></label>') +
@@ -752,11 +785,13 @@
       rec.price = price.amount();
       rec.priceId = price.id();
       if (!outside) {
+        rec.responded = f.querySelector('input[name=responded]:checked').value === '1';
+        rec.confirmed = f.querySelector('input[name=confirmed]:checked').value === '1';
         rec.paid = f.querySelector('input[name=paid]:checked').value === '1';
         rec.given = f.querySelector('input[name=given]:checked').value === '1';
         rec.printed = f.printed.checked;
       } else {
-        rec.paid = false; rec.given = false; rec.printed = false;
+        rec.responded = false; rec.confirmed = false; rec.paid = false; rec.given = false; rec.printed = false;
       }
       rec.notes = str(f.notes.value);
       rec.sell = f.sell.checked;
@@ -1559,13 +1594,17 @@
 
   function soldOutSubject(s, lvl) { return (s.name || 'Show') + ' — ' + levelText(lvl) + ' tickets sold out'; }
 
-  function soldOutBody(s, lvl) {
-    var lines = ['Hello,', '', 'An update about ' + (s.name || 'the show') + ':', ''];
-    lines.push('Show: ' + (s.name || ''));
+  function showLines(s) {
+    var lines = ['Show: ' + (s.name || '')];
     if (s.date) lines.push('Date: ' + fmtDate(s.date));
     if (s.time) lines.push('Time: ' + fmtTime(s.time));
     if (s.theatre) lines.push('Theatre: ' + s.theatre);
     if (s.location) lines.push('Address: ' + s.location);
+    return lines;
+  }
+
+  function soldOutBody(s, lvl) {
+    var lines = ['Hello,', '', 'An update about ' + (s.name || 'the show') + ':', ''].concat(showLines(s));
     lines.push('', levelText(lvl) + ' tickets are sold out and no longer available.', '');
     var open = s.prices.filter(function (p) { return p.id !== lvl.id && !isSoldOut(s, p); });
     if (open.length) {
@@ -1586,23 +1625,37 @@
       '&subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
   }
 
-  // Small chooser: who gets the "sold out" email. Groups add people; anyone can be unticked.
   function openSoldOut(s, lvl) {
+    openMail({ title: 'Email: ' + levelText(lvl) + ' sold out', groups: soldOutGroups(s, lvl), subject: soldOutSubject(s, lvl), body: soldOutBody(s, lvl) });
+  }
+
+  // "Email these" on a show's chosen list: the people on it, Bcc
+  function listMailBody(s) {
+    return ['Hello,', '', 'About ' + (s.name || 'the show') + ':', ''].concat(showLines(s), ['', '', 'Thank you']).join('\r\n');
+  }
+  function openListMail(s) {
+    var people = listPeople(s.id).slice().sort(byName).map(function (x) { return { name: fullName(x), email: str(x.email) }; });
+    openMail({ title: 'Email: ' + listOf(view.filter)[1], groups: [{ key: 'list', label: '', on: true, list: people }],
+      subject: (s.name || 'Show') + (s.date ? ' — ' + fmtDate(s.date) : ''), body: listMailBody(s) });
+  }
+
+  // Small chooser: who gets an email. Groups add people (no group ticks when there is just one); anyone can be unticked.
+  function openMail(o) {
     closeSheet();
-    var groups = soldOutGroups(s, lvl);
+    var groups = o.groups;
     var off = {}; // emails she unticked
-    var subject = soldOutSubject(s, lvl), body = soldOutBody(s, lvl);
+    var subject = o.subject, body = o.body;
     var wrap = document.createElement('div');
     wrap.className = 'sheet-wrap';
     wrap.id = 'soldOutSheet';
     wrap.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="soTitle">' +
-      '<h2 id="soTitle">Email: ' + h(levelText(lvl)) + ' sold out</h2>' +
+      '<h2 id="soTitle">' + h(o.title) + '</h2>' +
       '<p class="sheet-sub">Sent as Bcc, so nobody sees the other addresses.</p>' +
-      '<div class="so-groups">' + groups.map(function (g) {
+      (groups.length > 1 ? '<div class="so-groups">' + groups.map(function (g) {
         var n = uniqueEmails(g.list).length;
         return '<label class="check so-group"><input type="checkbox" data-group="' + g.key + '"' + (g.on ? ' checked' : '') + '>' +
           '<span>' + h(g.label) + ' <em>' + n + '</em></span></label>';
-      }).join('') + '</div>' +
+      }).join('') + '</div>' : '') +
       '<h3 class="so-h">Who will get it <span id="soCount"></span></h3><ul class="so-list" id="soList"></ul>' +
       '<div class="so-long" id="soLong" hidden><p>That is too many addresses for one email link. Copy the emails into the <b>Bcc</b> line of a new email, then copy the message.</p>' +
       '<div class="so-copy"><button type="button" class="btn small" data-so="copy-emails">Copy emails</button>' +
@@ -1613,10 +1666,10 @@
     document.body.classList.add('sheet-open');
 
     function chosen() {
-      var on = {}, seen = {}, out = [], noEmail = 0;
-      Array.prototype.forEach.call(wrap.querySelectorAll('[data-group]'), function (c) { on[c.getAttribute('data-group')] = c.checked; });
+      var seen = {}, out = [], noEmail = 0;
       groups.forEach(function (g) {
-        if (!on[g.key]) return;
+        var box = wrap.querySelector('[data-group="' + g.key + '"]');
+        if (box ? !box.checked : !g.on) return;
         g.list.forEach(function (x) {
           if (!x.email) { noEmail++; return; }
           var k = x.email.toLowerCase();
@@ -1636,7 +1689,7 @@
         var k = x.email.toLowerCase();
         return '<li><label class="so-person"><input type="checkbox" data-email="' + h(k) + '"' + (off[k] ? '' : ' checked') + '>' +
           '<span><span class="so-name">' + h(x.name) + '</span><span class="so-email">' + h(x.email) + '</span></span></label></li>';
-      }).join('') : '<li class="none">Nobody yet. Tick a group above.</li>';
+      }).join('') : '<li class="none">' + (groups.length > 1 ? 'Nobody yet. Tick a group above.' : 'Nobody with an email.') + '</li>';
       if (c.noEmail) listEl.insertAdjacentHTML('beforeend', '<li class="so-note">' + c.noEmail + (c.noEmail === 1 ? ' person has' : ' people have') + ' no email</li>');
       var to = emails();
       wrap.querySelector('#soCount').textContent = to.length ? '(' + to.length + ')' : '';
@@ -1672,7 +1725,7 @@
     });
     wrap.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
     draw();
-    var first = wrap.querySelector('[data-group]');
+    var first = wrap.querySelector('[data-group]') || wrap.querySelector('[data-email]') || wrap.querySelector('[data-so]');
     if (first) first.focus();
   }
   function closeSheet() {
@@ -1706,7 +1759,7 @@
       var from = fullName(sale);
       sale.first = w.first; sale.last = w.last; sale.email = w.email; sale.personId = w.personId;
       if (sale.outside) sale.elsewhere = true; // still not one of the show's own tickets: never counts toward a price's total
-      sale.paid = false; sale.printed = false; sale.given = false; sale.sell = false; sale.outside = false;
+      sale.responded = false; sale.confirmed = false; sale.paid = false; sale.printed = false; sale.given = false; sale.sell = false; sale.outside = false;
       sale.notes = 'From ' + from + (w.notes ? '. ' + w.notes : '');
       sale.created = Date.now();
       sale.personId = upsertPerson(sale);
@@ -1715,7 +1768,7 @@
       var rec = {
         id: uid(), showId: w.showId, personId: w.personId, first: w.first, last: w.last, email: w.email,
         qty: w.qty, price: w.wantPrice != null ? w.wantPrice : lastPrice(w.showId), priceId: w.priceId,
-        paid: false, printed: false, given: false, sell: false, outside: false,
+        responded: false, confirmed: false, paid: false, printed: false, given: false, sell: false, outside: false,
         notes: w.notes, created: Date.now()
       };
       rec.personId = upsertPerson(rec);
@@ -1736,35 +1789,39 @@
     var s = findShow(id);
     if (!s) return go('#/', true);
     chrome({ title: 'Print list', back: '#/show/' + id, backLabel: 'Show', tab: 'shows', print: true, docTitle: s.name + ' – tickets' });
-    var list = ticketsFor(id).sort(byName);
+    // prints the list chosen on the show page (All buyers when opened on its own)
+    var key = lastShowId === id ? view.filter : 'all';
+    var list = key === 'all' ? ticketsFor(id).sort(byName) : key === 'waitlist' ? [] : filteredTickets(id);
     var t = totals(list);
-    var waits = waitFor(id);
+    var waits = key === 'all' ? waitFor(id) : key === 'waitlist' ? activeWait(id) : [];
     var mark = function (b) { return b ? '<span class="pmark yes">✓</span>' : '<span class="pmark"></span>'; };
     app.innerHTML = '<div class="print-tools"><button class="btn primary" data-act="print">Print</button>' +
       '<a class="btn ghost" href="#/show/' + h(id) + '">Done</a></div>' +
       '<article class="print-sheet" id="printSheet">' +
       '<h2>' + h(s.name) + '</h2>' +
       '<p class="p-when">' + h([when(s), where(s)].filter(Boolean).join(' · ')) + '</p>' +
-      '<p class="p-tot">' + t.sold + ' tickets · Collected ' + money(t.collected) + ' · Owed ' + money(t.owed) +
-      ' · Printed ' + t.printed + ' · Given out ' + t.given + (t.sell ? ' · For sale ' + t.sell : '') + '</p>' +
-      (s.prices.length ? '<p class="p-levels">' + s.prices.map(function (p) {
+      (key !== 'all' ? '<p class="p-list" id="printList">' + h(listCount(key, key === 'waitlist' ? waits.length : list.length)) + '</p>' : '') +
+      (key === 'waitlist' ? '' : '<p class="p-tot">' + t.sold + ' tickets · Collected ' + money(t.collected) + ' · Owed ' + money(t.owed) +
+      ' · Printed ' + t.printed + ' · Given out ' + t.given + (t.sell ? ' · For sale ' + t.sell : '') + '</p>') +
+      (s.prices.length && key === 'all' ? '<p class="p-levels">' + s.prices.map(function (p) {
         var sold = soldAt(s, p.id);
         return '<span>' + h(levelText(p)) + ': ' + (p.count == null ? sold + ' sold' : sold + ' of ' + p.count + ' sold, ' +
           (isSoldOut(s, p) ? '<strong>sold out</strong>' : leftAt(s, p) + ' left')) + '</span>';
       }).join(' · ') + '</p>' : '') +
-      (list.length ? '<table><thead><tr><th>Name</th><th>Email</th><th class="n">Qty</th><th>Price</th><th class="n">Total</th><th class="c">Paid</th><th class="c">Printed</th><th class="c">Given out</th><th>Notes</th></tr></thead><tbody>' +
+      (key === 'waitlist' ? '' : list.length ? '<table><thead><tr><th>Name</th><th>Email</th><th class="n">Qty</th><th>Price</th><th class="n">Total</th><th class="c">Responded</th><th class="c">Confirmed</th><th class="c">Paid</th><th class="c">Printed</th><th class="c">Given out</th><th>Notes</th></tr></thead><tbody>' +
         list.map(function (x) {
           var lvl = priceLevel(s, x.priceId);
           return '<tr><td>' + h(x.last ? x.last + ', ' + x.first : x.first) + (x.sell ? '<div class="p-sell">Wants to sell' + (x.outside ? ', bought elsewhere' : '') + '</div>' : '') +
             '</td><td class="em">' + h(x.email) + '</td><td class="n">' + x.qty + '</td><td>' + h(lvl ? levelText(lvl) : money(x.price)) +
-            '</td><td class="n">' + money(x.qty * x.price) + '</td><td class="c">' + (x.outside ? '' : mark(x.paid)) + '</td><td class="c">' + (x.outside ? '' : mark(x.printed)) +
+            '</td><td class="n">' + money(x.qty * x.price) + '</td><td class="c">' + (x.outside ? '' : mark(x.responded)) + '</td><td class="c">' + (x.outside ? '' : mark(x.confirmed)) +
+            '</td><td class="c">' + (x.outside ? '' : mark(x.paid)) + '</td><td class="c">' + (x.outside ? '' : mark(x.printed)) +
             '</td><td class="c">' + (x.outside ? '' : mark(x.given)) + '</td><td>' + h(x.notes) + '</td></tr>';
-        }).join('') + '</tbody></table>' : '<p>No tickets.</p>') +
+        }).join('') + '</tbody></table>' : '<p>' + (key === 'all' ? 'No tickets.' : 'Nobody on this list.') + '</p>') +
       (waits.length ? '<h3>Waitlist</h3><table class="p-wait"><thead><tr><th class="n">#</th><th>Name</th><th>Email</th><th class="n">Wants</th><th>Price</th><th>Added</th><th>Status</th></tr></thead><tbody>' +
         waits.map(function (w, i) {
           return '<tr><td class="n">' + (i + 1) + '</td><td>' + h(fullName(w)) + '</td><td class="em">' + h(w.email) + '</td><td class="n">' + w.qty +
             '</td><td>' + h(wantText(w)) + '</td><td>' + h(fmtDate(w.added, false)) + '</td><td>' + WAIT_STATUS[w.status] + (w.status === 'offered' && w.offered ? ' ' + h(fmtDate(w.offered, false)) : '') + '</td></tr>';
-        }).join('') + '</tbody></table>' : '') +
+        }).join('') + '</tbody></table>' : key === 'waitlist' ? '<p>Nobody on this list.</p>' : '') +
       '</article>';
     app.querySelector('[data-act=print]').onclick = function () { window.print(); };
   }
@@ -1907,6 +1964,7 @@
     n.lastBackup = Date.now();
     n.lastChange = n.lastBackup;
     db = n;
+    lastShowId = null; // a show page opens on All buyers again
     persist();
     toast('Backup restored');
     go('#/', true);
@@ -2234,7 +2292,7 @@
   /* ---------- events ---------- */
 
   app.addEventListener('click', function (e) {
-    var el = e.target.closest('[data-act],[data-toggle],[data-filter]');
+    var el = e.target.closest('[data-act],[data-toggle]');
     var menu = document.getElementById('addMenu');
     if (menu && !menu.hidden && !e.target.closest('.add-wrap')) {
       menu.hidden = true;
@@ -2294,6 +2352,11 @@
       rerenderShow(wEntry.showId);
       return;
     }
+    if (act === 'list-mail' && showId) {
+      var ls = findShow(showId);
+      if (ls) openListMail(ls);
+      return;
+    }
     if (act === 'soldout-mail' && showId) {
       var so = findShow(showId), sl = priceLevel(so, el.getAttribute('data-lvl'));
       if (so && sl) openSoldOut(so, sl);
@@ -2314,16 +2377,13 @@
       rerenderShow(t.showId);
       return;
     }
-    var fl = el.getAttribute('data-filter');
-    if (fl && showId) {
-      view.filter = fl;
-      Array.prototype.forEach.call(app.querySelectorAll('[data-filter]'), function (c) {
-        var on = c.getAttribute('data-filter') === fl;
-        c.classList.toggle('on', on);
-        c.setAttribute('aria-pressed', on);
-      });
-      renderTickets(showId);
-    }
+  });
+
+  app.addEventListener('change', function (e) {
+    if (e.target.id !== 'listFilter') return;
+    var id = currentShowId();
+    view.filter = listOf(e.target.value)[0];
+    if (id) renderTickets(id);
   });
 
   app.addEventListener('input', function (e) {
