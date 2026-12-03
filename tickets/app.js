@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261203d';
+  var VERSION = '20261203e';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -213,14 +213,14 @@
   // the show card: just the next date to come
   function payNextHtml(s) {
     var c = upcomingPay(s)[0];
-    return c ? '<div class="show-pay">Payment collection: ' + payHtml(c) + '</div>' : '';
+    return c ? '<div class="show-pay one-line" title="' + h('Payment collection: ' + payText(c)) + '">Pay: ' + payHtml(c) + '</div>' : '';
   }
   // the show page: every date, past ones dimmed
   function payDatesHtml(s) {
     if (!s.payDates.length) return '';
     var today = todayStr();
     return '<div class="pay-dates" id="payDates"><span class="pay-h">Payment collection</span><ul>' + s.payDates.map(function (c) {
-      return '<li' + (c.date < today ? ' class="past"' : '') + '>' + payHtml(c) + '</li>';
+      return '<li class="one-line' + (c.date < today ? ' past' : '') + '" title="' + h(payText(c)) + '">' + payHtml(c) + '</li>';
     }).join('') + '</ul></div>';
   }
   function todayStr() {
@@ -637,11 +637,11 @@
       field('Time', '<input type="time" name="time" value="' + h(data.time) + '">') +
       '</div>' +
       field('Respond by', '<input type="date" name="respondBy" value="' + h(data.respondBy) + '">') +
-      '<div class="field"><span class="label">Payment collection dates</span><div class="pay-edit" id="payEdit">' +
-      (data.payDates.length ? data.payDates : [{ date: '', start: '', end: '', location: '' }]).map(payRow).join('') + '</div>' +
-      '<button type="button" class="btn small add-level" data-act="add-pay">Add a date</button></div>' +
       acField('Theatre', 'f-theatre', '<input id="f-theatre" name="theatre" autocomplete="off" autocapitalize="words" value="' + h(data.theatre) + '">', 'theatreSug') +
       field('Address', '<input name="location" autocomplete="off" value="' + h(data.location) + '">') +
+      '<div class="field"><span class="label">Payment collection dates</span><div class="pay-edit" id="payEdit">' + PAY_HEAD +
+      (data.payDates.length ? data.payDates : [{ date: '', start: '', end: '', location: '' }]).map(payRow).join('') + '</div>' +
+      '<button type="button" class="btn small add-level" data-act="add-pay">Add a date</button></div>' +
       '<div class="field"><span class="label">Prices</span><div class="levels-edit" id="levelsEdit">' +
       levels.map(function (p) { return levelRow(dup ? '' : p.id, p.amount, p.label, p.count); }).join('') + '</div>' +
       '<button type="button" class="btn small add-level" data-act="add-level">Add a price</button></div>' +
@@ -666,7 +666,7 @@
           payBox.lastElementChild.querySelector('input').focus();
         } else {
           var prow = pb.closest('.pay-row');
-          if (payBox.children.length > 1) prow.remove();
+          if (payBox.querySelectorAll('.pay-row').length > 1) prow.remove();
           else Array.prototype.forEach.call(prow.querySelectorAll('input'), function (i) { i.value = ''; });
         }
         return;
@@ -724,13 +724,15 @@
       '<button type="button" class="lvl-x" data-act="del-level" aria-label="Remove this price">×</button>' +
       '<label class="lvl-count"><span>Tickets available</span><input name="lvlCount" type="number" inputmode="numeric" min="0" step="1" placeholder="No limit" value="' + h(count == null ? '' : count) + '"></label></div>';
   }
+  // one row per date, all on one line: date, From, To, Location, ×  (column names once, above the rows)
+  var PAY_HEAD = '<div class="pay-head" aria-hidden="true"><span>Date</span><span class="pay-from">From</span><span class="pay-to">To</span><span>Location</span><span></span></div>';
   function payRow(c) {
     return '<div class="pay-row">' +
       '<input type="date" name="payDate" aria-label="Date" value="' + h(c.date) + '">' +
-      '<button type="button" class="lvl-x" data-act="del-pay" aria-label="Remove this date">×</button>' +
-      '<div class="pay-times"><label class="pay-t pay-from"><span>From</span><input type="time" name="payStart" value="' + h(c.start) + '"></label>' +
-      '<label class="pay-t pay-to"><span>To</span><input type="time" name="payEnd" value="' + h(c.end) + '"></label></div>' +
-      '<input class="pay-loc" name="payLocation" placeholder="Location" aria-label="Location" autocapitalize="words" value="' + h(c.location) + '"></div>';
+      '<input type="time" name="payStart" aria-label="From" value="' + h(c.start) + '">' +
+      '<input type="time" name="payEnd" aria-label="To" value="' + h(c.end) + '">' +
+      '<input class="pay-loc" name="payLocation" placeholder="Location" aria-label="Location" autocapitalize="words" value="' + h(c.location) + '">' +
+      '<button type="button" class="lvl-x" data-act="del-pay" aria-label="Remove this date">×</button></div>';
   }
   function readPayDates(box) {
     return payDatesVal(Array.prototype.map.call(box.querySelectorAll('.pay-row'), function (r) {
@@ -1884,7 +1886,7 @@
       '<article class="print-sheet" id="printSheet">' +
       '<h2>' + h(s.name) + '</h2>' +
       '<p class="p-when">' + h([when(s), where(s)].filter(Boolean).join(' · ')) + '</p>' +
-      (upcomingPay(s).length ? '<p class="p-pay" id="printPay">Payment collection: ' + h(upcomingPay(s).map(payText).join('; ')) + '</p>' : '') +
+      (upcomingPay(s).length ? '<p class="p-pay" id="printPay">Payment collection: ' + upcomingPay(s).map(function (c) { return '<span class="nowrap">' + h(payText(c)) + '</span>'; }).join('; ') + '</p>' : '') +
       (key !== 'all' ? '<p class="p-list" id="printList">' + h(listCount(key, key === 'waitlist' ? waits.length : list.length)) + '</p>' : '') +
       (key === 'waitlist' ? '' : '<p class="p-tot">' + t.sold + ' tickets · Collected ' + money(t.collected) + ' · Owed ' + money(t.owed) +
       ' · Printed ' + t.printed + ' · Given out ' + t.given + (t.sell ? ' · For sale ' + t.sell : '') + '</p>') +
