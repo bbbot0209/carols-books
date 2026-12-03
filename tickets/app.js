@@ -3,8 +3,9 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261202b';
+  var VERSION = '20261202c';
   var DAY = 86400000;
+  var DEFAULT_TIME = '14:00'; // a show saved without a time is a 2:00 PM matinee
   var WAIT_STATUS = { waiting: 'Waiting', offered: 'Offered', accepted: 'Accepted', declined: 'Declined' };
   var app = document.getElementById('app');
 
@@ -25,7 +26,7 @@
     if (!d || typeof d !== 'object') return s;
     s.shows = Array.isArray(d.shows) ? d.shows.filter(Boolean).map(function (x) {
       return {
-        id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time), theatre: str(x.theatre), location: str(x.location),
+        id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time) || DEFAULT_TIME, theatre: str(x.theatre), location: str(x.location),
         prices: Array.isArray(x.prices) ? x.prices.filter(Boolean).map(function (p) {
           return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label) };
         }) : null,
@@ -99,6 +100,13 @@
   }
 
   var db = load();
+  // older data could hold shows with no time: they now read 2:00 PM, so store that once
+  (function () {
+    try {
+      var raw = storageOk && JSON.parse(localStorage.getItem(KEY));
+      if (raw && Array.isArray(raw.shows) && raw.shows.some(function (x) { return x && !str(x.time); })) persist();
+    } catch (e) { /* nothing stored yet */ }
+  })();
 
   function persist() {
     if (!storageOk) return;
@@ -500,7 +508,7 @@
     if (id && !s) return go('#/', true);
     var dup = mode === 'duplicate';
     var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, theatre: s.theatre, location: s.location, prices: s.prices }
-      : { name: '', date: '', time: '', theatre: '', location: '', prices: [] };
+      : { name: '', date: '', time: DEFAULT_TIME, theatre: '', location: '', prices: [] };
     var levels = data.prices.length ? data.prices : [{ id: '', amount: 0, label: '' }];
     var title = dup ? 'Duplicate show' : s ? 'Edit show' : 'New show';
     chrome({ title: title, back: s ? '#/show/' + id : '#/', backLabel: s ? 'Show' : 'Shows', tab: 'shows' });
@@ -544,7 +552,7 @@
       var name = str(f.name.value);
       if (!name) { f.name.focus(); f.name.classList.add('bad'); toast('Please enter the name of the show'); return; }
       var rec = (s && !dup) ? s : { id: uid(), created: Date.now() };
-      rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value);
+      rec.name = name; rec.date = str(f.date.value); rec.time = str(f.time.value) || DEFAULT_TIME;
       rec.theatre = str(f.theatre.value); rec.location = str(f.location.value);
       rec.prices = readLevels(box);
       if (!(s && !dup)) db.shows.push(rec);
@@ -760,7 +768,8 @@
 
   /* ---------- show + theatre lookup ----------
      Keyless, CORS-enabled services called straight from the browser:
-       Wikipedia API (origin=*)  - show titles, and theatres whose infobox lists the show as the current production
+       Wikipedia API (origin=*)  - show titles; theatres whose infobox lists a show as the current production (found by
+                                   the show's title or by a star's name); else the most recent theatre named in the show's article
        Photon (photon.komoot.io)  - OpenStreetMap theatre search as you type, with street addresses
        Nominatim (OpenStreetMap)  - one-off address lookup when a typed theatre has none (never per keystroke)
      Every lookup is optional: offline or failing, the form works exactly the same by hand. */
@@ -872,22 +881,135 @@
     });
   }
 
-  // Theatres whose Wikipedia infobox says "production = <this show>" (i.e. playing there now).
+  // wikitext -> plain text: [[a|b]] -> b, drops ''italics'', refs, templates and tags
+  function wikiText(t) {
+    return str(String(t || '').replace(/<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/g, '').replace(/\{\{[^{}]*\}\}/g, '')
+      .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'{2,}/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
+  }
+  function pageText(p) {
+    var r = p && p.revisions && p.revisions[0];
+    return (r && ((r.slots && r.slots.main && r.slots.main.content) || r.content)) || '';
+  }
+  function rxEscape(t) { return t.replace(/[\\\/\[\](){}.*+?^$|"<>#@&~]/g, '\\$&'); }
+  // a theatre's Wikipedia page -> { name, sub, lat, lon }
+  function wikiVenue(p) {
+    var c = p.coordinates && p.coordinates[0];
+    var desc = str(p.description), name = cleanTitle(p.title);
+    var m = name.match(/^(.*),\s*([^,]+)$/); // "Lyceum Theatre, London" -> "Lyceum Theatre" when the place is in the description
+    if (m && desc.indexOf(m[2]) !== -1) name = m[1];
+    return { kind: 'wikivenue', name: name, title: p.title, sub: shorten(desc), lat: c ? c.lat : null, lon: c ? c.lon : null };
+  }
+  function byIndex(d) {
+    return ((d && d.query && d.query.pages) || []).slice().sort(function (a, b) { return a.index - b.index; });
+  }
+
+  var VENUE_BOXES = 'hastemplate:"Infobox venue|Infobox theatre"';
+
+  // Theatres whose Wikipedia infobox says "production = <this show>" (i.e. playing there now), linked or not.
   function wikiVenues(title) {
     var base = cleanTitle(title).replace(/"/g, '');
-    var rx = base.replace(/[\\\/\[\](){}.*+?^$|"<>#@&~]/g, '\\$&');
-    var search = 'hastemplate:"Infobox venue|Infobox theatre" "' + base + '" ' +
-      'insource:/production *= *[^\\n]{0,8}\\[\\[' + rx + '( \\([^)\\n]*\\))? *[|\\]]/';
+    var search = VENUE_BOXES + ' "' + base + '" ' +
+      'insource:/production *= *[^\\n]{0,8}(\\[\\[|\'\')' + rxEscape(base) + '( \\([^)\\n]*\\))? *[|\\]\']/';
     var url = WIKI + qs({ action: 'query', generator: 'search', gsrnamespace: 0, gsrlimit: 6, gsrsearch: search, prop: 'description|coordinates' });
+    return net.json(url).then(function (d) { return byIndex(d).map(wikiVenue); });
+  }
+
+  // What theatres are playing now, found by words in their article: a show's title, or a star's name
+  // (a new show often has no article of its own yet, but the theatre's infobox already names it).
+  function nowPlaying(q, stillWanted) {
+    var words = q.replace(/[^0-9A-Za-zÀ-ɏ'’\- ]+/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!words.length) return Promise.resolve([]);
+    var url = WIKI + qs({
+      action: 'query', generator: 'search', gsrnamespace: 0, gsrlimit: 8,
+      gsrsearch: VENUE_BOXES + ' ' + words.join(' ') + ' insource:/production *= *[^ \\n|}]/',
+      prop: 'revisions|description|coordinates', rvprop: 'content', rvslots: 'main', rvsection: 0
+    });
+    return net.json(url, stillWanted).then(function (d) {
+      return byIndex(d).map(function (p) {
+        var m = pageText(p).match(/\|\s*production\s*=([^\n]*)/);
+        var raw = m ? m[1].split(/<br\s*\/?>|\{\{(?:plainlist|ubl|unbulleted list)/i)[0] : '';
+        return { show: wikiText(raw).replace(/[\s,;:]+$/, ''), venue: wikiVenue(p) };
+      }).filter(function (x) { return x.show && x.show.length <= 80 && x.venue.lat != null; });
+    });
+  }
+
+  // A star's name: their article is the top hit; keep the current productions it mentions next to that theatre,
+  // latest mention first (biographies run in date order).
+  function starShows(q, cands, stillWanted) {
+    var url = WIKI + qs({ action: 'query', generator: 'search', gsrnamespace: 0, gsrlimit: 1, gsrsearch: q,
+      prop: 'revisions', rvprop: 'content', rvslots: 'main' });
+    return net.json(url, stillWanted).then(function (d) {
+      var p = byIndex(d)[0];
+      if (!p || !wordsMatch(cleanTitle(p.title), q)) return [];
+      var text = pageText(p);
+      function spots(rx) { var out = [], m; while ((m = rx.exec(text))) { out.push(m.index); rx.lastIndex = m.index + 1; } return out; }
+      return cands.map(function (c) {
+        var show = spots(new RegExp("(''|\\[\\[|\\|)" + rxEscape(c.show) + "(''|\\]\\]|\\s\\()", 'g'));
+        var hall = spots(new RegExp('\\[\\[' + rxEscape(c.venue.title) + '[\\]|]|' + rxEscape(c.venue.name), 'g'));
+        var last = -1;
+        show.forEach(function (a) {
+          if (hall.some(function (b) { return Math.abs(a - b) < 1500; })) last = Math.max(last, a);
+        });
+        return { c: c, last: last };
+      }).filter(function (x) { return x.last >= 0; })
+        .sort(function (a, b) { return b.last - a.last; }).map(function (x) { return x.c; });
+    });
+  }
+
+  // Fallback for a show whose current theatre isn't on any theatre page: theatres linked in the show's own
+  // article (infobox, lead, Productions), the one next to the latest year first (a current run beats the premiere).
+  function leadVenues(title) {
+    var url = WIKI + qs({ action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main', titles: title, redirects: 1 });
     return net.json(url).then(function (d) {
-      var pages = (d && d.query && d.query.pages) || [];
-      return pages.sort(function (a, b) { return a.index - b.index; }).map(function (p) {
-        var c = p.coordinates && p.coordinates[0];
-        var desc = str(p.description), name = cleanTitle(p.title);
-        var m = name.match(/^(.*),\s*([^,]+)$/); // "Lyceum Theatre, London" -> "Lyceum Theatre" when the place is in the description
-        if (m && desc.indexOf(m[2]) !== -1) name = m[1];
-        return { kind: 'wikivenue', name: name, sub: shorten(desc), lat: c ? c.lat : null, lon: c ? c.lon : null };
+      var text = pageText(byIndex(d)[0] || ((d && d.query && d.query.pages) || [])[0])
+        .replace(/<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+      var rx = /\[\[([^\]|#]*?\b(?:Theatre|Theater|Playhouse|Opera House|Music Hall|Coliseum|Palladium|Lyceum)\b[^\]|#]*)(?:\|[^\]]*)?\]\]/g;
+      var found = {}, m;
+      while ((m = rx.exec(text))) {
+        var t = str(m[1]);
+        if (/^(West End|Broadway|Off-Broadway|Musical|Regional|Community) theat/i.test(t)) continue;
+        var around = text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 120);
+        var years = (around.match(/\b(19|20)\d{2}\b/g) || []).map(Number);
+        var score = (years.length ? Math.max.apply(null, years) : 0) * 1e6 + m.index;
+        if (!found[t] || found[t] < score) found[t] = score;
+      }
+      var names = Object.keys(found).sort(function (a, b) { return found[b] - found[a]; }).slice(0, 5);
+      if (!names.length) return [];
+      return net.json(WIKI + qs({ action: 'query', prop: 'description|coordinates', titles: names.join('|'), redirects: 1 })).then(function (r) {
+        var to = {};
+        ((r && r.query && r.query.redirects) || []).forEach(function (x) { to[x.to] = x.from; });
+        ((r && r.query && r.query.normalized) || []).forEach(function (x) { to[x.to] = to[x.to] || x.from; });
+        var rank = function (p) { var k = to[p.title] || p.title; var i = names.indexOf(k); return i < 0 ? 99 : i; };
+        return ((r && r.query && r.query.pages) || []).filter(function (p) { return !p.missing && p.coordinates; })
+          .sort(function (a, b) { return rank(a) - rank(b); }).map(wikiVenue);
       });
+    });
+  }
+
+  // Name suggestions from Wikipedia: show articles, plus current productions found on theatre pages
+  // (by title, or failing that by a star's name). Current productions come first.
+  function showSuggestions(q, stillWanted) {
+    function none() { return []; }
+    return Promise.all([wikiShows(q, stillWanted).then(null, none), nowPlaying(q, stillWanted).then(null, none)]).then(function (r) {
+      var shows = r[0], now = r[1];
+      var titled = now.filter(function (x) { return wordsMatch(x.show, q); });
+      if (titled.length || shows.length || !now.length) return [shows, titled];
+      return starShows(q, now, stillWanted).then(function (list) { return [shows, list]; }, function () { return [shows, []]; });
+    }).then(function (r) {
+      var shows = r[0], groups = [], byName = {};
+      r[1].forEach(function (x) {
+        var k = x.show.toLowerCase();
+        if (!byName[k]) { byName[k] = { kind: 'now', label: x.show, venues: [] }; groups.push(byName[k]); }
+        byName[k].venues.push(x.venue);
+      });
+      shows.forEach(function (it) {
+        var g = byName[it.label.toLowerCase()];
+        if (g) { it.now = g.venues; g.merged = true; }
+      });
+      return groups.filter(function (g) { return !g.merged; }).map(function (g) {
+        g.sub = shorten('Now at ' + g.venues.map(function (v) { return v.name; }).join(' · '), 70);
+        return g;
+      }).concat(shows);
     });
   }
 
@@ -1004,13 +1126,13 @@
       nameBox.show(mine);
       if (q.length < 3) return;
       nameTimer = setTimeout(function () {
-        wikiShows(q, function () { return str(f.name.value) === q; }).then(function (list) {
+        showSuggestions(q, function () { return str(f.name.value) === q; }).then(function (list) {
           if (str(f.name.value) !== q || document.activeElement !== f.name) return;
           var have = {};
           mine.forEach(function (x) { have[x.label.toLowerCase()] = 1; });
           nameBox.show(mine.concat(list.filter(function (x) { return !have[x.label.toLowerCase()]; })).slice(0, 7));
         }, noop);
-      }, 450);
+      }, 550);
     });
     f.name.addEventListener('blur', function () {
       // her own past show typed in full: bring its theatre along
@@ -1032,12 +1154,20 @@
         fill(f.location, it.show.location, true);
         return;
       }
+      if (it.kind === 'now') return offerVenues(rankByNear(it.venues), my);
       wikiVenues(it.title).then(function (list) {
-        if (my !== gen || !list.length) return;
-        list = rankByNear(list);
-        if (!str(f.theatre.value) || f.theatre.dataset.auto) setVenue(list[0], my, false);
-        if (list.length > 1) thBox.show(list.map(function (v) { return { kind: v.kind, label: v.name, sub: v.sub, v: v }; }));
-      }, noop);
+        (it.now || []).forEach(function (v) {
+          if (!list.some(function (x) { return x.name === v.name; })) list.push(v);
+        });
+        if (list.length) return rankByNear(list);
+        return leadVenues(it.title); // already latest first
+      }).then(function (list) { offerVenues(list, my); }, noop);
+    }
+
+    function offerVenues(list, my) {
+      if (my !== gen || !list || !list.length) return;
+      if (!str(f.theatre.value) || f.theatre.dataset.auto) setVenue(list[0], my, false);
+      if (list.length > 1) thBox.show(list.map(function (v) { return { kind: v.kind, label: v.name, sub: v.sub, v: v }; }));
     }
 
     function pickTheatre(it) {

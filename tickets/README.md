@@ -101,7 +101,7 @@ To bring the data back, or to move it to another device: open the app there, tap
 
 ## A quick tour of the app
 
-- **Shows:** tap **Add a show** for each performance (name, date, time, theatre, address, prices). As you type the name, well-known shows are suggested; tap one to fill in the theatre and address. For a local show, start typing the theatre: theatres you've used before, and theatres on the map, are suggested. You can always type everything yourself. **Duplicate** copies a show for another date.
+- **Shows:** tap **Add a show** for each performance (name, date, time, theatre, address, prices). The time starts at 2:00 PM; change it if the show is at another time. As you type the name, well-known shows are suggested, including shows playing now; you can also type a star's name (for example Billy Crystal) to find the show they are in. Tap one to fill in the theatre and address. For a local show, start typing the theatre: theatres you've used before, and theatres on the map, are suggested. You can always type everything yourself. **Duplicate** copies a show for another date.
 - **Prices:** a show can have several prices, such as $45 Balcony and $90 Orchestra. Each ticket picks one, or **Other** for a different amount. The show page totals each price.
 - **Adding people:** inside a show, tap **+ Add** and choose **Buyer**, **Waitlist** or **Wants to sell**. Start typing a name. If that person is already known, tap their name and the email fills in.
 - **Quick taps:** each ticket has Paid, Printed and Given out buttons. New buyers start as Not yet paid and Not yet given out; one tap changes each. The totals at the top update straight away.

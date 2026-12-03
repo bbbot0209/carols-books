@@ -430,6 +430,7 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
 .ac { position: relative; }
 .ac > input { width: 100%; }
 .suggest button[data-kind=wiki] .s-name::after,
+.suggest button[data-kind=now] .s-name::after,
 .suggest button[data-kind=osm] .s-name::after,
 .suggest button[data-kind=wikivenue] .s-name::after {
   content: "online"; margin-left: 8px; padding: 1px 6px; border-radius: 6px;
