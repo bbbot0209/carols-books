@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261202c';
+  var VERSION = '20261203a';
   var DAY = 86400000;
   var DEFAULT_TIME = '14:00'; // a show saved without a time is a 2:00 PM matinee
   var WAIT_STATUS = { waiting: 'Waiting', offered: 'Offered', accepted: 'Accepted', declined: 'Declined' };
@@ -28,7 +28,7 @@
       return {
         id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time) || DEFAULT_TIME, theatre: str(x.theatre), location: str(x.location),
         prices: Array.isArray(x.prices) ? x.prices.filter(Boolean).map(function (p) {
-          return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label) };
+          return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label), count: countVal(p.count) };
         }) : null,
         created: num(x.created) || Date.now()
       };
@@ -38,7 +38,7 @@
         id: str(t.id) || uid(), showId: str(t.showId), personId: str(t.personId),
         first: str(t.first), last: str(t.last), email: str(t.email),
         qty: Math.max(1, Math.round(num(t.qty) || 1)), price: Math.max(0, num(t.price)),
-        priceId: str(t.priceId), outside: !!t.outside,
+        priceId: str(t.priceId), outside: !!t.outside, elsewhere: !!t.elsewhere,
         paid: !!t.paid, printed: !!t.printed, given: !!(t.given || t.handed || t.handedOut), sell: !!t.sell,
         notes: str(t.notes), created: num(t.created) || Date.now()
       };
@@ -62,7 +62,7 @@
       if (!x.prices) {
         x.prices = [];
         mine.forEach(function (t) {
-          if (t.price > 0 && !x.prices.some(function (p) { return p.amount === t.price; })) x.prices.push({ id: uid(), amount: t.price, label: '' });
+          if (t.price > 0 && !x.prices.some(function (p) { return p.amount === t.price; })) x.prices.push({ id: uid(), amount: t.price, label: '', count: null });
         });
         x.prices.sort(function (a, b) { return a.amount - b.amount; });
       }
@@ -130,6 +130,12 @@
     var whole = n % 1 === 0;
     return '$' + n.toLocaleString('en-US', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 });
   }
+  // tickets available at a price level: blank = no limit (null), else a whole number 0+
+  function countVal(v) {
+    if (v == null || str(v) === '') return null;
+    var n = Math.round(num(String(v).replace(/[^0-9.]/g, '')));
+    return n >= 0 ? n : null;
+  }
   function parsePrice(v) { return Math.max(0, num(String(v).replace(/[^0-9.]/g, ''))); }
   function priceInput(n) { return n ? String(Math.round(n * 100) / 100) : ''; }
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -177,6 +183,21 @@
   }
   function priceLevel(s, id) { return s && id ? s.prices.filter(function (p) { return p.id === id; })[0] : null; }
   function levelText(p) { return money(p.amount) + (p.label ? ' ' + p.label : ''); }
+  /* ---- tickets available per price level ----
+     Sold at a level = tickets bought through this list at that level (a "bought elsewhere" ticket never counts,
+     even after it is passed on to someone on the waitlist). A ticket up for sale still counts until it changes hands. */
+  function fromStock(t) { return !t.outside && !t.elsewhere; }
+  function soldAt(s, lvlId, exceptId) {
+    var n = 0;
+    ticketsFor(s.id).forEach(function (t) { if (t.priceId === lvlId && fromStock(t) && t.id !== exceptId) n += t.qty; });
+    return n;
+  }
+  function leftAt(s, p, exceptId) { return p.count == null ? Infinity : Math.max(0, p.count - soldAt(s, p.id, exceptId)); }
+  function isSoldOut(s, p) { return p.count != null && leftAt(s, p) <= 0; }
+  function leftText(s, p) {
+    if (p.count == null) return '';
+    return isSoldOut(s, p) ? 'Sold out' : leftAt(s, p) + ' of ' + p.count + ' left';
+  }
   // the for-sale tickets a waitlist entry can take: any price, or the same price only
   function matchingSale(w) {
     return forSale(w.showId).filter(function (t) { return w.wantPrice == null || t.price === w.wantPrice; });
@@ -346,6 +367,7 @@
   }
 
   var view = { filter: 'all', search: '' };
+  var pendingWait = null; // a buyer moved to the waitlist because their price ran out
   var lastShowId = null;
 
   function screenShow(id) {
@@ -414,15 +436,19 @@
   function priceBreakdown(s, all) {
     var rows = s.prices.map(function (p) {
       var list = all.filter(function (t) { return t.priceId === p.id; });
-      return { label: levelText(p), list: list };
+      return { label: levelText(p), list: list, lvl: p };
     });
     var other = all.filter(function (t) { return !priceLevel(s, t.priceId); });
     if (other.length) rows.push({ label: 'Other', list: other });
     if (!rows.length || (rows.length === 1 && !s.prices.length)) return '';
     return '<section class="by-price" id="byPrice" aria-label="By price"><h3>By price</h3><ul>' + rows.map(function (r) {
-      var tt = totals(r.list);
-      return '<li class="pb-row"><span class="pb-l">' + h(r.label) + '</span><span class="pb-n">' + tt.sold + ' sold</span>' +
-        '<span class="pb-v">' + money(tt.collected + tt.owed) + (tt.owed ? ' <em>' + money(tt.owed) + ' owed</em>' : '') + '</span></li>';
+      var tt = totals(r.list), p = r.lvl, out = p && isSoldOut(s, p), left = p ? leftText(s, p) : '';
+      return '<li class="pb-row' + (out ? ' sold-out' : '') + '"' + (p ? ' data-lvl="' + h(p.id) + '"' : '') + '><span class="pb-l">' + h(r.label) +
+        (left ? '<small class="pb-left' + (out ? ' out' : '') + '">' + h(left) + '</small>' : '') + '</span><span class="pb-n">' + tt.sold + ' sold</span>' +
+        '<span class="pb-v">' + money(tt.collected + tt.owed) + (tt.owed ? ' <em>' + money(tt.owed) + ' owed</em>' : '') + '</span>' +
+        (out ? '<button type="button" class="soldout-mail" data-act="soldout-mail" data-lvl="' + h(p.id) + '">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>' +
+          '<span>Email: ' + h(levelText(p)) + ' sold out</span></button>' : '') + '</li>';
     }).join('') + '</ul></section>';
   }
 
@@ -509,7 +535,7 @@
     var dup = mode === 'duplicate';
     var data = s ? { name: s.name, date: dup ? '' : s.date, time: s.time, theatre: s.theatre, location: s.location, prices: s.prices }
       : { name: '', date: '', time: DEFAULT_TIME, theatre: '', location: '', prices: [] };
-    var levels = data.prices.length ? data.prices : [{ id: '', amount: 0, label: '' }];
+    var levels = data.prices.length ? data.prices : [{ id: '', amount: 0, label: '', count: null }];
     var title = dup ? 'Duplicate show' : s ? 'Edit show' : 'New show';
     chrome({ title: title, back: s ? '#/show/' + id : '#/', backLabel: s ? 'Show' : 'Shows', tab: 'shows' });
     app.innerHTML = '<form class="form" id="showForm" novalidate autocomplete="off">' +
@@ -522,7 +548,7 @@
       acField('Theatre', 'f-theatre', '<input id="f-theatre" name="theatre" autocomplete="off" autocapitalize="words" value="' + h(data.theatre) + '">', 'theatreSug') +
       field('Address', '<input name="location" autocomplete="off" value="' + h(data.location) + '">') +
       '<div class="field"><span class="label">Prices</span><div class="levels-edit" id="levelsEdit">' +
-      levels.map(function (p) { return levelRow(dup ? '' : p.id, p.amount, p.label); }).join('') + '</div>' +
+      levels.map(function (p) { return levelRow(dup ? '' : p.id, p.amount, p.label, p.count); }).join('') + '</div>' +
       '<button type="button" class="btn small add-level" data-act="add-level">Add a price</button></div>' +
       '<div class="form-actions"><button class="btn primary" type="submit">' + (dup ? 'Create show' : 'Save') + '</button>' +
       '<button class="btn ghost" type="button" data-act="cancel">Cancel</button></div>' +
@@ -535,12 +561,12 @@
       var b = e.target.closest('[data-act=add-level],[data-act=del-level]');
       if (!b) return;
       if (b.getAttribute('data-act') === 'add-level') {
-        box.insertAdjacentHTML('beforeend', levelRow('', 0, ''));
+        box.insertAdjacentHTML('beforeend', levelRow('', 0, '', null));
         box.lastElementChild.querySelector('input').focus();
       } else {
         var row = b.closest('.lvl-row');
         if (box.children.length > 1) row.remove();
-        else row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+        else Array.prototype.forEach.call(row.querySelectorAll('input'), function (i) { i.value = ''; });
       }
     });
     if (!s || dup) setTimeout(function () {
@@ -576,18 +602,19 @@
     };
   }
 
-  function levelRow(id, amount, label) {
+  function levelRow(id, amount, label, count) {
     return '<div class="lvl-row" data-lid="' + h(id) + '">' +
       '<div class="money-in"><span>$</span><input name="lvlAmount" inputmode="decimal" placeholder="0" aria-label="Price" value="' + h(priceInput(amount)) + '"></div>' +
       '<input class="lvl-label" name="lvlLabel" placeholder="Label (optional)" aria-label="Label" autocapitalize="words" value="' + h(label) + '">' +
-      '<button type="button" class="lvl-x" data-act="del-level" aria-label="Remove this price">×</button></div>';
+      '<button type="button" class="lvl-x" data-act="del-level" aria-label="Remove this price">×</button>' +
+      '<label class="lvl-count"><span>Tickets available</span><input name="lvlCount" type="number" inputmode="numeric" min="0" step="1" placeholder="No limit" value="' + h(count == null ? '' : count) + '"></label></div>';
   }
   function readLevels(box) {
     var out = [];
     Array.prototype.forEach.call(box.querySelectorAll('.lvl-row'), function (r) {
       var amount = parsePrice(r.querySelector('[name=lvlAmount]').value), label = str(r.querySelector('[name=lvlLabel]').value);
       if (!amount && !label) return;
-      out.push({ id: r.getAttribute('data-lid') || uid(), amount: amount, label: label });
+      out.push({ id: r.getAttribute('data-lid') || uid(), amount: amount, label: label, count: countVal(r.querySelector('[name=lvlCount]').value) });
     });
     return out;
   }
@@ -625,13 +652,19 @@
     var d = t || { first: '', last: '', email: '', qty: 1, price: lastPrice(showId), priceId: recent ? recent.priceId : (s.prices[0] ? s.prices[0].id : ''),
       paid: false, printed: false, given: false, sell: outside, notes: '', personId: '' };
     var sel = priceLevel(s, d.priceId) ? d.priceId : 'other';
+    // a new buyer starts on a price that still has tickets
+    if (!t && !outside && priceLevel(s, sel) && isSoldOut(s, priceLevel(s, sel))) {
+      var open = s.prices.filter(function (p) { return !isSoldOut(s, p); })[0];
+      if (open) sel = open.id;
+    }
     chrome({ title: outside ? 'Ticket to sell' : t ? 'Edit ticket' : 'New buyer', back: '#/show/' + showId, backLabel: 'Show', tab: 'shows' });
     app.innerHTML = '<form class="form" id="ticketForm" novalidate autocomplete="off">' +
       '<p class="form-for">' + h(s.name) + (s.date ? ' · ' + h(fmtDate(s.date)) : '') + '</p>' +
       (outside ? '<p class="hint">Bought elsewhere, wants to sell.</p>' : '') +
       nameFields(d) +
       qtyField('Number of tickets', d.qty) +
-      priceChooser(s, sel, d.price) +
+      priceChooser(s, sel, d.price, !outside) +
+      '<div class="avail-msg" id="availMsg" role="alert" hidden></div>' +
       '<div class="total-line">Total <strong id="totalOut"></strong></div>' +
       (outside ? '' :
         segField('Paid', 'paid', d.paid, 'Not yet paid', 'Paid') +
@@ -648,10 +681,40 @@
     var f = document.getElementById('ticketForm');
     var who = nameLookup(f, d.personId, function () { if (!t) f.qty.focus(); });
     var price = wirePriceChooser(f, s, function () { updateTotal(); });
+    var msg = document.getElementById('availMsg');
+
+    // Not enough tickets left at the chosen price for this many? (null = fine)
+    function shortage() {
+      if (outside || (t && t.elsewhere)) return null;
+      var lvl = priceLevel(s, price.id());
+      if (!lvl || lvl.count == null) return null;
+      var q = Math.max(1, Math.round(num(f.qty.value) || 1));
+      var left = leftAt(s, lvl, t ? t.id : null);
+      if (q <= left) return null;
+      // keeping (or lowering) what this ticket already had on a price that is now full is fine
+      if (t && fromStock(t) && t.priceId === lvl.id && q <= t.qty) return null;
+      return { lvl: lvl, left: left, qty: q };
+    }
+    function updateAvail() {
+      var x = shortage();
+      f.classList.toggle('short', !!x);
+      if (!x) { msg.hidden = true; msg.innerHTML = ''; return; }
+      msg.innerHTML = '<p>' + (x.left ? 'Only ' + x.left + ' left at ' + h(levelText(x.lvl)) + '.' : h(levelText(x.lvl)) + ' is sold out.') + '</p>' +
+        '<button type="button" class="btn small" data-act="wait-instead">Add to waitlist instead</button>';
+      msg.hidden = false;
+    }
+    msg.addEventListener('click', function (e) {
+      if (!e.target.closest('[data-act=wait-instead]')) return;
+      var x = shortage();
+      pendingWait = { showId: showId, first: str(f.first.value), last: str(f.last.value), email: str(f.email.value),
+        qty: Math.max(1, Math.round(num(f.qty.value) || 1)), priceId: x ? x.lvl.id : price.id(), personId: who.get(), notes: str(f.notes.value) };
+      go('#/show/' + showId + '/wait/new', true);
+    });
 
     function updateTotal() {
       var q = Math.max(1, Math.round(num(f.qty.value) || 1));
       document.getElementById('totalOut').textContent = money(q * price.amount());
+      updateAvail();
     }
     wireStepper(f, updateTotal);
     updateTotal();
@@ -660,6 +723,13 @@
     function save(another) {
       var first = str(f.first.value), last = str(f.last.value);
       if (!first && !last) { f.first.focus(); f.first.classList.add('bad'); toast('Please enter a name'); return; }
+      var short = shortage();
+      if (short) {
+        updateAvail();
+        msg.scrollIntoView({ block: 'center' });
+        toast(short.left ? 'Only ' + short.left + ' left at ' + levelText(short.lvl) : levelText(short.lvl) + ' is sold out');
+        return;
+      }
       var rec = t || { id: uid(), showId: showId, created: Date.now(), outside: outside };
       rec.first = first; rec.last = last; rec.email = str(f.email.value);
       rec.qty = Math.max(1, Math.round(num(f.qty.value) || 1));
@@ -708,14 +778,16 @@
   }
 
   // One of the show's price levels, or "Other" with a typed amount.
-  function priceChooser(s, sel, amount) {
+  function priceChooser(s, sel, amount, withLeft) {
     var other = '<div class="money-in" id="otherPrice"' + (sel === 'other' ? '' : ' hidden') + '><span>$</span>' +
       '<input name="price" inputmode="decimal" placeholder="0" aria-label="Price per ticket" value="' + h(priceInput(sel === 'other' ? amount : 0)) + '"></div>';
     if (!s.prices.length) return field('Price per ticket', '<input type="hidden" name="level" value="other">' + other);
     return '<div class="field"><span class="label">Price per ticket</span><div class="levels" role="radiogroup" aria-label="Price per ticket">' +
       s.prices.map(function (p) {
-        return '<label class="lvl"><input type="radio" name="level" value="' + h(p.id) + '"' + (sel === p.id ? ' checked' : '') + '>' +
-          '<span><b>' + h(money(p.amount)) + '</b>' + (p.label ? '<i>' + h(p.label) + '</i>' : '') + '</span></label>';
+        var left = withLeft ? leftText(s, p) : '', out = withLeft && isSoldOut(s, p);
+        return '<label class="lvl' + (out ? ' sold-out' : '') + '"><input type="radio" name="level" value="' + h(p.id) + '"' + (sel === p.id ? ' checked' : '') + '>' +
+          '<span><b>' + h(money(p.amount)) + '</b>' + (p.label ? '<i>' + h(p.label) + '</i>' : '') +
+          (left ? '<em class="lvl-left">' + h(left) + '</em>' : '') + '</span></label>';
       }).join('') +
       '<label class="lvl"><input type="radio" name="level" value="other"' + (sel === 'other' ? ' checked' : '') + '><span><b>Other</b></span></label>' +
       '</div>' + other + '</div>';
@@ -1313,15 +1385,25 @@
     var w = waitId ? findWait(waitId) : null;
     if (waitId && !w) return go('#/show/' + showId, true);
     var d = w || { first: '', last: '', email: '', qty: 1, added: todayStr(), notes: '', personId: '', priceId: '', wantPrice: null };
+    var carried = !w && pendingWait && pendingWait.showId === showId ? pendingWait : null;
+    pendingWait = null;
+    if (carried) {
+      d.first = carried.first; d.last = carried.last; d.email = carried.email; d.qty = carried.qty;
+      d.personId = carried.personId; d.notes = carried.notes;
+      var cl = priceLevel(s, carried.priceId);
+      if (cl) { d.priceId = cl.id; d.wantPrice = cl.amount; }
+    }
     var wantSel = priceLevel(s, d.priceId) ? d.priceId : (d.wantPrice != null ? 'amt' : '');
     chrome({ title: w ? 'Waitlist entry' : 'Add to waitlist', back: '#/show/' + showId, backLabel: 'Show', tab: 'shows' });
+    var carriedLvl = carried && priceLevel(s, carried.priceId);
     app.innerHTML = '<form class="form" id="waitForm" novalidate autocomplete="off">' +
       '<p class="form-for">' + h(s.name) + (s.date ? ' · ' + h(fmtDate(s.date)) : '') + '</p>' +
+      (carriedLvl ? '<p class="hint">' + h(levelText(carriedLvl)) + (isSoldOut(s, carriedLvl) ? ' is sold out.' : ': not enough left.') + ' Save to put them on the waitlist.</p>' : '') +
       nameFields(d) +
       '<div class="two">' + qtyField('Number wanted', d.qty) +
       field('Date added', '<input type="date" name="added" value="' + h(d.added) + '">') + '</div>' +
       field('Price wanted', '<select name="want"><option value="">Any price</option>' + s.prices.map(function (p) {
-        return '<option value="' + h(p.id) + '"' + (wantSel === p.id ? ' selected' : '') + '>' + h(levelText(p)) + '</option>';
+        return '<option value="' + h(p.id) + '"' + (wantSel === p.id ? ' selected' : '') + '>' + h(levelText(p) + (isSoldOut(s, p) ? ' (sold out)' : '')) + '</option>';
       }).join('') + (wantSel === 'amt' ? '<option value="amt" selected>' + h(money(d.wantPrice)) + '</option>' : '') + '</select>') +
       (w ? field('Status', '<select name="status">' + Object.keys(WAIT_STATUS).map(function (k) {
         return '<option value="' + k + '"' + (w.status === k ? ' selected' : '') + '>' + WAIT_STATUS[k] + '</option>';
@@ -1334,7 +1416,7 @@
     var f = document.getElementById('waitForm');
     var who = nameLookup(f, d.personId, function () { f.qty.focus(); });
     wireStepper(f, function () {});
-    if (!w) setTimeout(function () { f.first.focus(); }, 50);
+    if (!w && !(carried && (d.first || d.last))) setTimeout(function () { f.first.focus(); }, 50);
     f.onsubmit = function (e) {
       e.preventDefault();
       var first = str(f.first.value), last = str(f.last.value);
@@ -1443,6 +1525,146 @@
       '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(lines.join('\r\n'));
   }
 
+  /* ---------- "sold out" email ---------- */
+
+  var MAILTO_MAX = 1900; // longer mailto: links get cut off by some email apps
+
+  function soldOutGroups(s, lvl) {
+    function pick(list) {
+      return list.map(function (x) { return { name: fullName(x), email: str(x.email) }; });
+    }
+    return [
+      { key: 'wait', label: 'Waitlist for this price', on: true,
+        list: pick(activeWait(s.id).filter(function (w) { return w.wantPrice == null || w.priceId === lvl.id; })) },
+      { key: 'tickets', label: 'Everyone with a ticket for this show', on: false, list: pick(ticketsFor(s.id)) },
+      { key: 'people', label: 'Everyone in People', on: false, list: pick(db.people.slice().sort(byName)) }
+    ];
+  }
+
+  function soldOutSubject(s, lvl) { return (s.name || 'Show') + ' — ' + levelText(lvl) + ' tickets sold out'; }
+
+  function soldOutBody(s, lvl) {
+    var lines = ['Hello,', '', 'An update about ' + (s.name || 'the show') + ':', ''];
+    lines.push('Show: ' + (s.name || ''));
+    if (s.date) lines.push('Date: ' + fmtDate(s.date));
+    if (s.time) lines.push('Time: ' + fmtTime(s.time));
+    if (s.theatre) lines.push('Theatre: ' + s.theatre);
+    if (s.location) lines.push('Address: ' + s.location);
+    lines.push('', levelText(lvl) + ' tickets are sold out and no longer available.', '');
+    var open = s.prices.filter(function (p) { return p.id !== lvl.id && !isSoldOut(s, p); });
+    if (open.length) {
+      lines.push('Tickets are still available at:');
+      open.forEach(function (p) {
+        lines.push('  • ' + levelText(p) + (p.count == null ? '' : ' (' + leftAt(s, p) + ' left)'));
+      });
+      lines.push('', 'Reply to this email if you would like one.');
+    } else {
+      lines.push('All prices are now sold out.', '', 'Reply to this email if you would like to be put on the waitlist.');
+    }
+    lines.push('', 'Thank you');
+    return lines.join('\r\n');
+  }
+
+  function bccMailto(emails, subject, body) {
+    return 'mailto:?bcc=' + emails.map(function (e) { return encodeURIComponent(e).replace(/%40/g, '@'); }).join(',') +
+      '&subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  }
+
+  // Small chooser: who gets the "sold out" email. Groups add people; anyone can be unticked.
+  function openSoldOut(s, lvl) {
+    closeSheet();
+    var groups = soldOutGroups(s, lvl);
+    var off = {}; // emails she unticked
+    var subject = soldOutSubject(s, lvl), body = soldOutBody(s, lvl);
+    var wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    wrap.id = 'soldOutSheet';
+    wrap.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="soTitle">' +
+      '<h2 id="soTitle">Email: ' + h(levelText(lvl)) + ' sold out</h2>' +
+      '<p class="sheet-sub">Sent as Bcc, so nobody sees the other addresses.</p>' +
+      '<div class="so-groups">' + groups.map(function (g) {
+        var n = uniqueEmails(g.list).length;
+        return '<label class="check so-group"><input type="checkbox" data-group="' + g.key + '"' + (g.on ? ' checked' : '') + '>' +
+          '<span>' + h(g.label) + ' <em>' + n + '</em></span></label>';
+      }).join('') + '</div>' +
+      '<h3 class="so-h">Who will get it <span id="soCount"></span></h3><ul class="so-list" id="soList"></ul>' +
+      '<div class="so-long" id="soLong" hidden><p>That is too many addresses for one email link. Copy the emails into the <b>Bcc</b> line of a new email, then copy the message.</p>' +
+      '<div class="so-copy"><button type="button" class="btn small" data-so="copy-emails">Copy emails</button>' +
+      '<button type="button" class="btn small" data-so="copy-message">Copy message</button></div></div>' +
+      '<div class="sheet-acts"><a class="btn primary" id="soOpen" data-so="open" href="#">Open email</a>' +
+      '<button type="button" class="btn ghost" data-so="cancel">Cancel</button></div></div>';
+    document.body.appendChild(wrap);
+    document.body.classList.add('sheet-open');
+
+    function chosen() {
+      var on = {}, seen = {}, out = [], noEmail = 0;
+      Array.prototype.forEach.call(wrap.querySelectorAll('[data-group]'), function (c) { on[c.getAttribute('data-group')] = c.checked; });
+      groups.forEach(function (g) {
+        if (!on[g.key]) return;
+        g.list.forEach(function (x) {
+          if (!x.email) { noEmail++; return; }
+          var k = x.email.toLowerCase();
+          if (seen[k]) return;
+          seen[k] = 1;
+          out.push(x);
+        });
+      });
+      return { list: out, noEmail: noEmail };
+    }
+    function emails() {
+      return chosen().list.filter(function (x) { return !off[x.email.toLowerCase()]; }).map(function (x) { return x.email; });
+    }
+    function draw() {
+      var c = chosen(), listEl = wrap.querySelector('#soList');
+      listEl.innerHTML = c.list.length ? c.list.map(function (x) {
+        var k = x.email.toLowerCase();
+        return '<li><label class="so-person"><input type="checkbox" data-email="' + h(k) + '"' + (off[k] ? '' : ' checked') + '>' +
+          '<span><span class="so-name">' + h(x.name) + '</span><span class="so-email">' + h(x.email) + '</span></span></label></li>';
+      }).join('') : '<li class="none">Nobody yet. Tick a group above.</li>';
+      if (c.noEmail) listEl.insertAdjacentHTML('beforeend', '<li class="so-note">' + c.noEmail + (c.noEmail === 1 ? ' person has' : ' people have') + ' no email</li>');
+      var to = emails();
+      wrap.querySelector('#soCount').textContent = to.length ? '(' + to.length + ')' : '';
+      var href = bccMailto(to, subject, body), long = href.length > MAILTO_MAX;
+      var openBtn = wrap.querySelector('#soOpen');
+      openBtn.setAttribute('href', to.length && !long ? href : '#');
+      openBtn.classList.toggle('off', !to.length || long);
+      openBtn.setAttribute('aria-disabled', String(!to.length || long));
+      openBtn.hidden = long;
+      wrap.querySelector('#soLong').hidden = !long;
+    }
+    wrap.addEventListener('change', function (e) {
+      var k = e.target.getAttribute('data-email');
+      if (k) { if (e.target.checked) delete off[k]; else off[k] = 1; }
+      draw();
+    });
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap) return closeSheet();
+      var b = e.target.closest('[data-so]');
+      if (!b) return;
+      var what = b.getAttribute('data-so');
+      if (what === 'cancel') return closeSheet();
+      if (what === 'open') {
+        if (b.getAttribute('aria-disabled') === 'true') { e.preventDefault(); toast('Tick at least one person'); return; }
+        setTimeout(closeSheet, 300);
+        return;
+      }
+      var txt = what === 'copy-emails' ? emails().join(', ') : 'Subject: ' + subject + '\n\n' + body.replace(/\r\n/g, '\n');
+      copyText(txt).then(function (ok) {
+        if (ok) toast(what === 'copy-emails' ? 'Copied ' + emails().length + ' emails' : 'Message copied');
+        else window.prompt('Copy this:', txt);
+      });
+    });
+    wrap.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+    draw();
+    var first = wrap.querySelector('[data-group]');
+    if (first) first.focus();
+  }
+  function closeSheet() {
+    var w = document.getElementById('soldOutSheet');
+    if (w) w.remove();
+    document.body.classList.remove('sheet-open');
+  }
+
   function markOffered(w) {
     var sale = offeredSale(w);
     w.status = 'offered';
@@ -1454,6 +1676,12 @@
   // Offered person said yes: they get the for-sale ticket they were offered (or a matching one), else a new ticket.
   function acceptWait(w) {
     var sale = offeredSale(w) || matchingSale(w)[0];
+    var full = !sale && priceLevel(findShow(w.showId), w.priceId);
+    if (full && leftAt(findShow(w.showId), full) < w.qty) {
+      var nLeft = leftAt(findShow(w.showId), full);
+      alert(nLeft ? 'Only ' + nLeft + ' left at ' + levelText(full) + '.' : levelText(full) + ' is sold out, and nobody is selling one.');
+      return false;
+    }
     var msg = sale
       ? 'Give ' + fullName(sale) + '’s ' + (sale.qty === 1 ? 'ticket' : sale.qty + ' tickets') + ' (for sale) to ' + fullName(w) + '?\n\nIt becomes ' + fullName(w) + '’s ticket: not yet paid, not yet given out.'
       : 'Add ' + (w.qty === 1 ? 'a ticket' : w.qty + ' tickets') + ' for ' + fullName(w) + '?\n\nStatus: not yet paid, not yet given out.';
@@ -1461,6 +1689,7 @@
     if (sale) {
       var from = fullName(sale);
       sale.first = w.first; sale.last = w.last; sale.email = w.email; sale.personId = w.personId;
+      if (sale.outside) sale.elsewhere = true; // still not one of the show's own tickets: never counts toward a price's total
       sale.paid = false; sale.printed = false; sale.given = false; sale.sell = false; sale.outside = false;
       sale.notes = 'From ' + from + (w.notes ? '. ' + w.notes : '');
       sale.created = Date.now();
@@ -1502,6 +1731,11 @@
       '<p class="p-when">' + h([when(s), where(s)].filter(Boolean).join(' · ')) + '</p>' +
       '<p class="p-tot">' + t.sold + ' tickets · Collected ' + money(t.collected) + ' · Owed ' + money(t.owed) +
       ' · Printed ' + t.printed + ' · Given out ' + t.given + (t.sell ? ' · For sale ' + t.sell : '') + '</p>' +
+      (s.prices.length ? '<p class="p-levels">' + s.prices.map(function (p) {
+        var sold = soldAt(s, p.id);
+        return '<span>' + h(levelText(p)) + ': ' + (p.count == null ? sold + ' sold' : sold + ' of ' + p.count + ' sold, ' +
+          (isSoldOut(s, p) ? '<strong>sold out</strong>' : leftAt(s, p) + ' left')) + '</span>';
+      }).join(' · ') + '</p>' : '') +
       (list.length ? '<table><thead><tr><th>Name</th><th>Email</th><th class="n">Qty</th><th>Price</th><th class="n">Total</th><th class="c">Paid</th><th class="c">Printed</th><th class="c">Given out</th><th>Notes</th></tr></thead><tbody>' +
         list.map(function (x) {
           var lvl = priceLevel(s, x.priceId);
@@ -2044,6 +2278,11 @@
       rerenderShow(wEntry.showId);
       return;
     }
+    if (act === 'soldout-mail' && showId) {
+      var so = findShow(showId), sl = priceLevel(so, el.getAttribute('data-lvl'));
+      if (so && sl) openSoldOut(so, sl);
+      return;
+    }
     if (act === 'show-match') {
       var wl = document.getElementById('waitlist');
       if (wl) wl.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2096,6 +2335,7 @@
   function route() {
     var parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     var a = parts[0] || '';
+    closeSheet();
     window.scrollTo(0, 0);
     if (a === 'new-show') return screenShowForm(null);
     if (a === 'show' && parts[1]) {
