@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261204e';
+  var VERSION = '20261204f';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -33,7 +33,8 @@
         id: str(x.id) || uid(), name: str(x.name), date: str(x.date), time: str(x.time) || defaultTime(str(x.date)), respondBy: str(x.respondBy), theatre: str(x.theatre), location: str(x.location),
         payDates: payDatesVal(x.payDates),
         prices: Array.isArray(x.prices) ? x.prices.filter(Boolean).map(function (p) {
-          return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: str(p.label), count: countVal(p.count) };
+          // price labels are gone (Carol 12/4): older shows' labels are dropped, amount + tickets available stay
+          return { id: str(p.id) || uid(), amount: Math.max(0, num(p.amount)), label: '', count: countVal(p.count) };
         }) : null,
         created: num(x.created) || Date.now()
       };
@@ -721,7 +722,6 @@
   function levelRow(id, amount, label, count) {
     return '<div class="lvl-row" data-lid="' + h(id) + '">' +
       '<div class="money-in"><span>$</span><input name="lvlAmount" inputmode="decimal" placeholder="0" aria-label="Price" value="' + h(priceInput(amount)) + '"></div>' +
-      '<input class="lvl-label" name="lvlLabel" placeholder="Label (optional)" aria-label="Label" autocapitalize="words" value="' + h(label) + '">' +
       '<button type="button" class="lvl-x" data-act="del-level" aria-label="Remove this price">×</button>' +
       '<label class="lvl-count"><span>Tickets available</span><input name="lvlCount" type="number" inputmode="numeric" min="0" step="1" placeholder="No limit" value="' + h(count == null ? '' : count) + '"></label></div>';
   }
@@ -744,9 +744,9 @@
   function readLevels(box) {
     var out = [];
     Array.prototype.forEach.call(box.querySelectorAll('.lvl-row'), function (r) {
-      var amount = parsePrice(r.querySelector('[name=lvlAmount]').value), label = str(r.querySelector('[name=lvlLabel]').value);
-      if (!amount && !label) return;
-      out.push({ id: r.getAttribute('data-lid') || uid(), amount: amount, label: label, count: countVal(r.querySelector('[name=lvlCount]').value) });
+      var amount = parsePrice(r.querySelector('[name=lvlAmount]').value);
+      if (!amount) return;
+      out.push({ id: r.getAttribute('data-lid') || uid(), amount: amount, label: '', count: countVal(r.querySelector('[name=lvlCount]').value) });
     });
     return out;
   }
