@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261204b';
+  var VERSION = '20261204c';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -523,7 +523,7 @@
     if (all.length) renderTickets(id);
   }
 
-  // two columns of prices; each one reads: price, "5 of 15 sold" (or "5 sold" with no limit), its label last, then the money
+  // two columns of prices; each one reads just: price, "5 of 15 sold" (or "5 sold" with no limit) — no label, no money (Carol 12/4)
   function priceBreakdown(s, all) {
     var rows = s.prices.map(function (p) {
       var list = all.filter(function (t) { return t.priceId === p.id; });
@@ -536,9 +536,7 @@
       var tt = totals(r.list), p = r.lvl, out = p && isSoldOut(s, p);
       var sold = p && p.count != null ? soldAt(s, p.id) + ' of ' + p.count + ' sold' : tt.sold + ' sold'; // same count as "sold out" uses
       return '<li class="pb-row' + (out ? ' sold-out' : '') + '"' + (p ? ' data-lvl="' + h(p.id) + '"' : '') + '>' +
-        '<div class="pb-main"><b class="pb-p">' + h(r.price) + '</b> <span class="pb-n nowrap">' + h(sold) + '</span>' +
-        (r.label ? ' <span class="pb-l">' + h(r.label) + '</span>' : '') + '</div>' +
-        '<div class="pb-v">' + money(tt.collected + tt.owed) + (tt.owed ? ' · <em>' + money(tt.owed) + ' owed</em>' : '') + '</div>' +
+        '<div class="pb-main"><b class="pb-p">' + h(r.price) + '</b> <span class="pb-n nowrap">' + h(sold) + '</span></div>' +
         (out ? '<button type="button" class="soldout-mail" data-act="soldout-mail" data-lvl="' + h(p.id) + '" aria-label="' + h('Email: ' + levelText(p) + ' sold out') + '">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>' +
           '<span>Email: sold out</span></button>' : '') + '</li>';
