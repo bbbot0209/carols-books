@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261204a';
+  var VERSION = '20261204b';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -2058,6 +2058,9 @@
       '<li><span>Ticket entries</span><strong>' + db.tickets.length + '</strong></li>' +
       '<li><span>People</span><strong>' + db.people.length + '</strong></li>' +
       '<li><span>Waitlist entries</span><strong>' + db.waitlist.length + '</strong></li></ul></section>';
+    html += '<section class="panel"><h2>Updates</h2>' +
+      '<p class="muted">After putting a new version online, tap this to load it on this device. Your data stays.</p>' +
+      '<button class="btn wide" data-act="refresh">Check for updates</button></section>';
     html += '<section class="panel quiet"><button class="btn danger wide" data-act="erase">Erase everything</button></section>';
     html += '<p class="version">Show Tickets · version ' + VERSION + '</p>';
     app.innerHTML = html;
@@ -2432,6 +2435,7 @@
       el.setAttribute('aria-expanded', String(!menu.hidden));
       return;
     }
+    if (act === 'refresh') return checkUpdate(true);
     if (act === 'backup') return backup();
     if (act === 'snooze') { db.snoozeUntil = Date.now() + 3 * DAY; persist(); var n = document.getElementById('backupNotice'); if (n) n.remove(); return; }
     if (act === 'restore') return fileInput.click();
@@ -2556,6 +2560,34 @@
     if (a === 'more') return screenMore();
     return screenShows();
   }
+
+  /* ---------- updates ---------- */
+
+  // version.txt is fetched past every cache; a different version reloads the page under a new
+  // ?r= address so the browser can't reuse the old index.html (which names app.js?v=<version>)
+  function reloadFresh(v) {
+    location.replace(location.pathname + '?r=' + encodeURIComponent(v || Date.now()) + location.hash);
+  }
+  function checkUpdate(manual) {
+    return fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.text();
+    }).then(function (t) {
+      var v = t.trim();
+      if (v && v !== VERSION) {
+        // auto: one reload per new version per session, so a half-updated site can't loop
+        var k = KEY + '.reloaded';
+        if (!manual) { try { if (sessionStorage.getItem(k) === v) return; sessionStorage.setItem(k, v); } catch (e) { return; } }
+        if (manual) toast('Updating…');
+        reloadFresh(v);
+      }
+      else if (manual) toast('Up to date (version ' + VERSION + ')');
+    }).catch(function () {
+      if (manual) reloadFresh();
+    });
+  }
+  checkUpdate(false);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkUpdate(false); });
 
   window.addEventListener('hashchange', route);
   // pick up changes made in another tab
