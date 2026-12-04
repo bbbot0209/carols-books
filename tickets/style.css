@@ -472,20 +472,21 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
 .lvl input:checked + span i { color: #e9e2d6; }
 .lvl input:focus-visible + span { box-shadow: 0 0 0 3px rgba(123, 45, 59, .3); }
 #otherPrice { margin-top: 8px; }
-.by-price { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; margin: -6px 0 16px; }
+.by-price { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin: -6px 0 16px; }
 .by-price h3 { margin: 2px 0 4px; font-size: 13px; font-weight: 600; color: var(--soft); letter-spacing: .03em; }
 .by-price ul { list-style: none; margin: 0; padding: 0; }
-.by-price ul { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; }
-.pb-row { padding: 6px 0; min-width: 0; font-size: 16px; line-height: 1.3; }
-.pb-row:nth-child(n+3) { border-top: 1px solid var(--line); }
+.by-price ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 8px; }
+.pb-row { padding: 6px 0; min-width: 0; font-size: 16px; line-height: 1.25; }
+.pb-row:nth-child(n+5) { border-top: 1px solid var(--line); }
+.pb-main > * { display: block; }
 .pb-p { font-weight: 700; }
-.pb-n { color: var(--soft); font-size: 15px; }
+.pb-n { color: var(--soft); font-size: 13px; white-space: normal; }
 .pb-l { display: block; color: var(--soft); font-size: 14px; font-style: italic; overflow-wrap: anywhere; }
 .pb-v { font-size: 13px; color: var(--soft); margin-top: 1px; }
 .pb-v em { font-style: normal; color: var(--amber); }
 .pb-row.sold-out .pb-n { color: #9b2c2c; font-weight: 700; }
-.pb-row .soldout-mail { min-height: 44px; margin: 6px 0 2px; padding: 6px 10px; gap: 8px; font-size: 14px; border-radius: 10px; }
-.pb-row .soldout-mail svg { flex-basis: 18px; width: 18px; height: 18px; }
+.pb-row .soldout-mail { min-height: 44px; width: 100%; margin: 6px 0 2px; padding: 6px 4px; gap: 4px; font-size: 13px; border-radius: 10px; justify-content: center; }
+.pb-row .soldout-mail svg { flex-basis: 16px; width: 16px; height: 16px; }
 .pb-row .soldout-mail::after { content: none; }
 .pb-row .soldout-mail span { white-space: nowrap; }
 
