@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261204d';
+  var VERSION = '20261204e';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -536,7 +536,7 @@
       var tt = totals(r.list), p = r.lvl, out = p && isSoldOut(s, p);
       var sold = p && p.count != null ? soldAt(s, p.id) + ' of ' + p.count + ' sold' : tt.sold + ' sold'; // same count as "sold out" uses
       return '<li class="pb-row' + (out ? ' sold-out' : '') + '"' + (p ? ' data-lvl="' + h(p.id) + '"' : '') + '>' +
-        '<div class="pb-main"><b class="pb-p">' + h(r.price) + '</b> <span class="pb-n nowrap">' + h(sold) + '</span></div>' +
+        '<div class="pb-main"><b class="pb-p">' + h(r.price) + '</b> <span class="pb-n">' + h(sold) + '</span></div>' +
         (out ? '<button type="button" class="soldout-mail" data-act="soldout-mail" data-lvl="' + h(p.id) + '" aria-label="' + h('Email: ' + levelText(p) + ' sold out') + '">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>' +
           '<span>Sold out</span></button>' : '') + '</li>';

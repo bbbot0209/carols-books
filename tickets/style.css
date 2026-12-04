@@ -169,7 +169,7 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
   background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
   padding: 10px 10px 9px; text-align: center;
 }
-.stat-v { font: 600 21px/1.2 var(--serif); }
+.stat-v { font: 600 16px/1.2 var(--serif); } /* smaller numbers (Carol 12/4) */
 .stat-l { font-size: 13px; color: var(--soft); letter-spacing: .02em; margin-top: 1px; }
 .stat.good .stat-v { color: var(--sage); }
 .stat.warn .stat-v { color: var(--amber); }
@@ -472,10 +472,11 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
 .lvl input:checked + span i { color: #e9e2d6; }
 .lvl input:focus-visible + span { box-shadow: 0 0 0 3px rgba(123, 45, 59, .3); }
 #otherPrice { margin-top: 8px; }
-.by-price { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin: -6px 0 16px; }
-.by-price h3 { margin: 2px 0 4px; font-size: 13px; font-weight: 600; color: var(--soft); letter-spacing: .03em; }
-.by-price ul { list-style: none; margin: 0; padding: 0; }
-.by-price ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 8px; }
+.by-price { display: flex; align-items: flex-start; gap: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 4px 10px; margin: -6px 0 16px; }
+/* heading sits to the left of the prices, on the same line (Carol 12/4) */
+.by-price h3 { flex: 0 0 auto; margin: 0; padding: 7px 0 0; font-size: 13px; line-height: 1.25; font-weight: 600; color: var(--soft); letter-spacing: .03em; width: min-content; }
+.by-price ul { flex: 1 1 auto; min-width: 0; list-style: none; margin: 0; padding: 0; }
+.by-price ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 6px; }
 .pb-row { padding: 6px 0; min-width: 0; font-size: 16px; line-height: 1.25; }
 .pb-row:nth-child(n+5) { border-top: 1px solid var(--line); }
 .pb-main > * { display: block; }
@@ -485,8 +486,8 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
 .pb-v { font-size: 13px; color: var(--soft); margin-top: 1px; }
 .pb-v em { font-style: normal; color: var(--amber); }
 .pb-row.sold-out .pb-n { color: #9b2c2c; font-weight: 700; }
-.pb-row .soldout-mail { min-height: 44px; width: 100%; margin: 6px 0 2px; padding: 6px 4px; gap: 4px; font-size: 13px; border-radius: 10px; justify-content: center; }
-.pb-row .soldout-mail svg { flex-basis: 16px; width: 16px; height: 16px; }
+.pb-row .soldout-mail { min-height: 44px; width: 100%; margin: 6px 0 2px; padding: 6px 2px; gap: 3px; font-size: 12px; border-radius: 10px; justify-content: center; }
+.pb-row .soldout-mail svg { flex: 0 0 14px; width: 14px; height: 14px; }
 .pb-row .soldout-mail::after { content: none; }
 .pb-row .soldout-mail span { white-space: nowrap; }
 
