@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261203e';
+  var VERSION = '20261204a';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -523,22 +523,25 @@
     if (all.length) renderTickets(id);
   }
 
+  // two columns of prices; each one reads: price, "5 of 15 sold" (or "5 sold" with no limit), its label last, then the money
   function priceBreakdown(s, all) {
     var rows = s.prices.map(function (p) {
       var list = all.filter(function (t) { return t.priceId === p.id; });
-      return { label: levelText(p), list: list, lvl: p };
+      return { price: money(p.amount), label: p.label, list: list, lvl: p };
     });
     var other = all.filter(function (t) { return !priceLevel(s, t.priceId); });
-    if (other.length) rows.push({ label: 'Other', list: other });
+    if (other.length) rows.push({ price: 'Other', label: '', list: other });
     if (!rows.length || (rows.length === 1 && !s.prices.length)) return '';
     return '<section class="by-price" id="byPrice" aria-label="By price"><h3>By price</h3><ul>' + rows.map(function (r) {
-      var tt = totals(r.list), p = r.lvl, out = p && isSoldOut(s, p), left = p ? leftText(s, p) : '';
-      return '<li class="pb-row' + (out ? ' sold-out' : '') + '"' + (p ? ' data-lvl="' + h(p.id) + '"' : '') + '><span class="pb-l">' + h(r.label) +
-        (left ? '<small class="pb-left' + (out ? ' out' : '') + '">' + h(left) + '</small>' : '') + '</span><span class="pb-n">' + tt.sold + ' sold</span>' +
-        '<span class="pb-v">' + money(tt.collected + tt.owed) + (tt.owed ? ' <em>' + money(tt.owed) + ' owed</em>' : '') + '</span>' +
-        (out ? '<button type="button" class="soldout-mail" data-act="soldout-mail" data-lvl="' + h(p.id) + '">' +
+      var tt = totals(r.list), p = r.lvl, out = p && isSoldOut(s, p);
+      var sold = p && p.count != null ? soldAt(s, p.id) + ' of ' + p.count + ' sold' : tt.sold + ' sold'; // same count as "sold out" uses
+      return '<li class="pb-row' + (out ? ' sold-out' : '') + '"' + (p ? ' data-lvl="' + h(p.id) + '"' : '') + '>' +
+        '<div class="pb-main"><b class="pb-p">' + h(r.price) + '</b> <span class="pb-n nowrap">' + h(sold) + '</span>' +
+        (r.label ? ' <span class="pb-l">' + h(r.label) + '</span>' : '') + '</div>' +
+        '<div class="pb-v">' + money(tt.collected + tt.owed) + (tt.owed ? ' · <em>' + money(tt.owed) + ' owed</em>' : '') + '</div>' +
+        (out ? '<button type="button" class="soldout-mail" data-act="soldout-mail" data-lvl="' + h(p.id) + '" aria-label="' + h('Email: ' + levelText(p) + ' sold out') + '">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>' +
-          '<span>Email: ' + h(levelText(p)) + ' sold out</span></button>' : '') + '</li>';
+          '<span>Email: sold out</span></button>' : '') + '</li>';
     }).join('') + '</ul></section>';
   }
 
@@ -1066,6 +1069,7 @@
     return Object.keys(o).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
   }
   function shorten(t, n) { t = str(t); n = n || 60; return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t; }
+  function showKey(t) { return plainWords(str(t)).join(' ').replace(/^the /, ''); }
   function cleanTitle(t) { return str(t).replace(/\s*\([^)]*\)$/, ''); }
 
   var WIKI = 'https://en.wikipedia.org/w/api.php?origin=*&format=json&formatversion=2&';
@@ -1311,6 +1315,8 @@
     var gen = 0;        // bumped on every pick/edit so late results from an earlier one are dropped
     var coords = null;  // { name, lat, lon } of the theatre picked from a list
     var nameTimer, thTimer;
+    var typed = false;  // the name was typed here (not just the saved name of the show being edited)
+    var picked = '';    // the name last picked from the list (its theatre is already being filled)
 
     [f.name, f.theatre, f.location].forEach(function (el) {
       el.addEventListener('input', function () { delete el.dataset.auto; });
@@ -1335,32 +1341,66 @@
       nameTimer = setTimeout(function () {
         showSuggestions(q, function () { return str(f.name.value) === q; }).then(function (list) {
           if (str(f.name.value) !== q || document.activeElement !== f.name) return;
-          var have = {};
-          mine.forEach(function (x) { have[x.label.toLowerCase()] = 1; });
-          nameBox.show(mine.concat(list.filter(function (x) { return !have[x.label.toLowerCase()]; })).slice(0, 7));
+          // her own past show hides the online one of the same name only if it has a theatre to bring along;
+          // one saved without a theatre gives way to the online one (which fills theatre + address)
+          var online = {}, have = {};
+          list.forEach(function (x) { online[showKey(x.label)] = 1; });
+          var keep = mine.filter(function (x) { return x.show.theatre || !online[showKey(x.label)]; });
+          keep.forEach(function (x) { have[showKey(x.label)] = 1; });
+          nameBox.show(keep.concat(list.filter(function (x) { return !have[showKey(x.label)]; })).slice(0, 7));
         }, noop);
       }, 550);
     });
+    f.name.addEventListener('input', function () { typed = true; });
     f.name.addEventListener('blur', function () {
-      // her own past show typed in full: bring its theatre along
+      // a show name typed in full without picking from the list: her own past show's theatre, else the online one's
       setTimeout(function () {
-        if (str(f.theatre.value)) return;
-        var past = matchShowNames(str(f.name.value)).filter(function (s) { return s.name.toLowerCase() === str(f.name.value).toLowerCase(); })[0];
-        if (past) { fill(f.theatre, past.theatre); fill(f.location, past.location); }
+        var name = str(f.name.value);
+        if (!typed || !name || picked === name || str(f.theatre.value) || document.activeElement === f.name) return;
+        var past = pastShow(name);
+        if (past) { fill(f.theatre, past.theatre); fill(f.location, past.location); return; }
+        if (name.length < 3) return;
+        var my = gen;
+        onlineShow(name).then(function (it) {
+          if (it && my === gen && str(f.name.value) === name && !str(f.theatre.value)) venuesFor(it, my);
+        }, noop);
       }, 200);
     });
 
+    // the most recent of her past shows with this exact name that has a theatre
+    function pastShow(name) {
+      var k = showKey(name);
+      return db.shows.slice().sort(function (a, b) { return b.created - a.created; })
+        .filter(function (s) { return s.theatre && showKey(s.name) === k; })[0] || null;
+    }
+    // the online suggestion whose title is this name (ignoring case, punctuation and a leading "The")
+    function onlineShow(name) {
+      return showSuggestions(name, function () { return true; }).then(function (list) {
+        return list.filter(function (x) { return showKey(x.label) === showKey(name); })[0] || null;
+      });
+    }
+
     function pickShow(it) {
       f.name.value = it.label;
+      picked = it.label;
       delete f.name.dataset.auto;
       f.name.classList.remove('bad');
       f.name.blur();
       var my = ++gen;
       if (it.kind === 'mine') {
-        if (fill(f.theatre, it.show.theatre, true)) coords = null;
-        fill(f.location, it.show.location, true);
-        return;
+        var past = it.show.theatre ? it.show : pastShow(it.label);
+        if (past) {
+          if (fill(f.theatre, past.theatre, true)) coords = null;
+          fill(f.location, past.location, true);
+          return;
+        }
+        // her past show was saved without a theatre: look the show up online instead
+        return onlineShow(it.label).then(function (o) { if (o && my === gen) venuesFor(o, my); }, noop);
       }
+      venuesFor(it, my);
+    }
+
+    function venuesFor(it, my) {
       if (it.kind === 'now') return offerVenues(rankByNear(it.venues), my);
       wikiVenues(it.title).then(function (list) {
         (it.now || []).forEach(function (v) {
