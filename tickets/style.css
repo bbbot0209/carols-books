@@ -55,6 +55,13 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; outline: none;
   border: 0; background: none; color: var(--claret); font-size: 17px;
 }
 .back svg { width: 24px; height: 24px; }
+.bar-save {
+  grid-column: 3; justify-self: end;
+  min-height: 40px; padding: 0 16px;
+  border: 0; border-radius: var(--r);
+  background: var(--claret); color: #fff; font-size: 17px; font-weight: 600;
+}
+.bar-save:active { background: var(--claret-deep); }
 
 /* bottom tabs */
 .tabs {

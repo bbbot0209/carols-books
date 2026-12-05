@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'showTickets.v1';
-  var VERSION = '20261204f';
+  var VERSION = '20261205a';
   var DAY = 86400000;
   // a show saved without a time is a matinee: 3:00 PM on a Sunday, 2:00 PM any other day
   function defaultTime(date) {
@@ -2586,6 +2586,24 @@
   }
   checkUpdate(false);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkUpdate(false); });
+
+  // Save lives at the top right: a form's main submit button moves into the header bar
+  // (a type=submit button with form="<id>" submits that form from outside it)
+  function syncSave() {
+    var bs = document.getElementById('barSave');
+    var sub = document.querySelector('#app form[id] .form-actions button[type=submit]');
+    if (!sub) {
+      var cur = bs.getAttribute('form');
+      if (!(cur && document.querySelector('#app form#' + cur))) { bs.hidden = true; bs.removeAttribute('form'); }
+      return;
+    }
+    bs.textContent = sub.textContent;
+    bs.setAttribute('form', sub.form.id);
+    bs.hidden = false;
+    sub.remove();
+  }
+  new MutationObserver(syncSave).observe(document.getElementById('app'), { childList: true, subtree: true });
+  syncSave();
 
   window.addEventListener('hashchange', route);
   // pick up changes made in another tab
