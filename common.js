@@ -124,10 +124,16 @@ const appleBook=async(title,author)=>{try{const last=olNorm(author).split(' ').p
   if(!x)return{};const d=document.createElement('div');d.innerHTML=(x.description||'').replace(/<br\s*\/?>/gi,'\n');
   return{year:(x.releaseDate||'').slice(0,4),genres:x.genres||[],about:d.textContent.trim().slice(0,2000),cover:apCover(x.artworkUrl100)}}catch{return{}}};
 const AUTO=['author','pages','year','cat','genre','about','cover'];
+const grLink=async(k,t,a)=>{const e=encodeURIComponent;t=String(t||'').replace(/\s*[(\[][^)\]]*[)\]]/g,'').split(/:\s/)[0].trim();try{const q=k?'q='+e('key:'+k):'title='+e(t)+(a?'&author='+e(a):'');
+  const d=((await (await fetch('https://openlibrary.org/search.json?'+q+'&fields=id_goodreads&limit=1')).json()).docs||[])[0]||{},id=(d.id_goodreads||[])[0];
+  if(id&&/^\d+$/.test(id))return'https://www.goodreads.com/book/show/'+id}catch(_){}
+  return t?'https://www.goodreads.com/search?q='+e([t,a].filter(Boolean).join(' ')):''};
 function fillPicked(f,b){const fv=n=>f.querySelector(`[name=${n}]`),seq=f._pick=(f._pick||0)+1,ti=fv('title'),live=()=>f._pick===seq&&ti.isConnected;   // form rebuilt → old input disconnected
   const put=(n,v)=>{const el=fv(n);if(el)el.value=v==null?'':String(v)},late=(n,v)=>{const el=fv(n);if(live()&&el&&v&&!el.value)el.value=v};
   fv('title').value=b.title;AUTO.forEach(n=>put(n,b[n]));
   const ap=appleBook(b.title,b.author);
+  const rv=fv('review');if(rv&&(!rv.value||rv.value===f._autoRev)){rv.value='';f._autoRev='';   // Carol 12/27: auto review link (Goodreads page via Open Library)
+    grLink(b.key,b.title,b.author).then(u=>{if(live()&&u&&!rv.value){rv.value=u;f._autoRev=u}})}
   olAbout(b.key).then(a=>a||ap.then(x=>x.about)).then(a=>late('about',a));
   olEdition(b.key).then(e=>{late('pages',e.pages);late('year',e.year);return ap}).then(x=>{late('year',x.year);late('cover',x.cover);
     if(x.genres){const g=guessGenre(x.genres);if(g.cat){late('cat',g.cat);if(fv('cat')&&fv('cat').value===g.cat)late('genre',g.genre)}}})}
@@ -265,7 +271,7 @@ function printBooks(items,head,titles,mode,cols=COLS){
   setTimeout(()=>window.print(),50);
 }
 // Self-update: home-screen copies cache old files, so reload once when a newer version.txt is published.
-const APPV='20261202a';
+const APPV='20261227a';
 const checkV=()=>fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();
   if(v&&v!==APPV&&sessionStorage.getItem('cbv')!==v){sessionStorage.setItem('cbv',v);location.reload()}}).catch(()=>{});
 checkV();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkV()});
