@@ -121,7 +121,7 @@
 <div id="pv"></div>
 <button class="fab" id="add" aria-label="Add a book" hidden>+</button>
 <dialog id="dlg"><form id="f" method="dialog" autocomplete="off"></form></dialog>
-<script src="common.js?v=20261227a"></script>
+<script src="common.js?v=20261227b"></script>
 <script>
 const LKEY='carol-books-group';
 const me=JSON.parse(localStorage.getItem(LKEY)||'null')||{name:'',mine:{}};
@@ -131,7 +131,7 @@ let tok='',gname='',books=null,loading=false,ro=false;  // ro = opened with the 
 let disp={mode:'cards',k:'',dir:1,...(JSON.parse(localStorage.getItem('carol-books-gdisp')||'null')||{})};
 const saveDisp=()=>localStorage.setItem('carol-books-gdisp',JSON.stringify(disp));
 // Table columns: hers minus the ones a group list doesn't have (date read, rating, groups), plus who added it.
-const GCOLS=[...COLS.filter(c=>!['date','rating','group','review','notes'].includes(c[0])),['addedBy','Added by'],...COLS.filter(c=>['review','notes'].includes(c[0]))];
+const GCOLS=[...COLS.filter(c=>!['date','rating','group','review','notes','readBy','place'].includes(c[0])),['addedBy','Added by'],...COLS.filter(c=>['review','notes'].includes(c[0]))];
 // A shared book in the shape the common.js renderers use: by = recommended by (rec), addedBy = who added it,
 // status = Carol's status for this group ('' for books added by members → no pill, "Other books" in Summary).
 const view_=b=>({...b,by:b.rec||'',addedBy:b.by||'',status:okSt(b.status)?b.status:'',_mine:!ro&&mine().includes(b.id)});

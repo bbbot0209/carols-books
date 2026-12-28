@@ -152,7 +152,7 @@
 <header>
   <div class="hrow"><h1>Book Club Lists</h1><button type="button" class="hbtn" id="grpbtn">Groups</button></div>
   <div class="tools" id="tools">
-    <input id="q" type="search" placeholder="Search title, author, person…">
+    <input id="q" type="search" placeholder="Search title, author, person, month…">
   </div>
 </header>
 <main id="list"></main>
@@ -165,7 +165,7 @@
 <dialog id="dlg"><form id="f" method="dialog" autocomplete="off"></form></dialog>
 <dialog id="sh" class="sm"></dialog>
 <div id="pv"></div>
-<script src="common.js?v=20261227a"></script>
+<script src="common.js?v=20261227b"></script>
 
 <script>
 const KEY='carol-books-v1',VKEY='carol-books-view';
@@ -231,7 +231,9 @@ function matches(b,v=view){
   // Not the auto-filled blurb, and not mid-word: "Land" must not match "island" in a description (Carol 11/8).
   // Little words ("The City of Thieves") are ignored unless they're all she typed — titles are stored without them.
   const qa=fold(v.q||'').split(/\s+/).filter(Boolean),qn=qa.filter(q=>!STOP.has(q.replace(/[^a-z0-9]/g,''))),qs=qn.length?qn:qa;if(!qs.length)return true;
-  const ws=fold([b.title,b.author,b.by,...gsOf(b),b.genre,b.notes].join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
+  // Carol 12/27: discussion month + year ("March 2027") and meeting place are searchable too.
+  const dm=/^\d{4}-\d{2}$/.test(b.readBy||'')?MN[+b.readBy.slice(5)-1]+' '+b.readBy.slice(0,4):'';
+  const ws=fold([b.title,b.author,b.by,...gsOf(b),b.genre,b.notes,dm,b.place].join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
   return qs.every(q=>ws.some(w=>w.startsWith(q.replace(/[^a-z0-9]/g,''))));
 }
 function describe(v=view){
@@ -374,7 +376,8 @@ function edit(eid,pre){
       <label>Year published</label><input name="year" inputmode="numeric" maxlength="4" value="${esc(it.year)}">
       <div class="row"><div style="flex:3"><label>Recommended by</label><input name="by" value="${esc(it.by)}"></div><div style="flex:2"><label>Date recommended</label><input name="dateRec" type="date" value="${esc(it.dateRec??(!eid&&!read?today():''))}"></div></div>
       <div class="row"><div><label>Category</label><input name="cat" value="${esc(it.cat)}" placeholder="Fills in automatically"></div><div style="flex:2"><label>Genre</label><input name="genre" value="${esc(it.genre)}" placeholder="Fills in automatically"></div></div>
-      <div class="tr"${want?'':' hidden'}><label>Month to read</label><div class="row"><div style="flex:2">${sel('trm',[['','—'],...MN.map((m,i)=>[String(i+1).padStart(2,'0'),m])],rb[1]||'')}</div><div><input class="try" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(rb[0]||'')}"></div></div></div>
+      <div class="tr"${want?'':' hidden'}><label>Discussion month</label><div class="row"><div style="flex:2">${sel('trm',[['','—'],...MN.map((m,i)=>[String(i+1).padStart(2,'0'),m])],rb[1]||'')}</div><div><input class="try" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(rb[0]||new Date().getFullYear())}"></div></div>
+        <label>Meeting place</label><input name="place" maxlength="120" value="${esc(it.place||'')}" placeholder="Where the group meets"></div>
       <div class="rd"${read?'':' hidden'}><label>Date read</label><input name="date" type="date" value="${esc(/^\d{4}-\d{2}$/.test(it.date||'')?it.date+'-01':it.date)}">
       <label>My rating</label><div class="rate">${[1,2,3,4,5].map(n=>`<button type="button" data-n="${n}" class="${(it.rating||0)>=n?'on':''}">★</button>`).join('')}</div></div>
       <label>Book groups</label>${gpick.length?`<div class="gpk">${gpick.map(g=>`<button type="button" class="${st.groups.includes(g)?'on':''}">${esc(g)}</button>`).join('')}</div>`:''}<div class="gsts"></div><input name="gnew" placeholder="${gpick.length?'Another group — type its name':'Group name'}">

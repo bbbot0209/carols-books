@@ -145,7 +145,7 @@ const gstOf=(b,g)=>okSt((b.gst||{})[g])?b.gst[g]:b.status;
 const fmtDate=d=>{if(!d)return'';const[y,m,day]=d.split('-');return day?new Date(y,m-1,day).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):m?new Date(y,m-1).toLocaleString(undefined,{month:'short',year:'numeric'}):y};
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 // Table columns = the book fields (Carol 11/8: "each field is a column"); tap a header to sort. group.html uses a subset.
-const COLS=[['title','Title'],['author','Author'],['status','Status'],['cat','Category'],['genre','Genre'],['pages','Pages',1],['year','Year published',1],['date','Date read'],['rating','Rating',1],['by','Recommended by'],['dateRec','Date recommended'],['group','Groups'],['review','Review link'],['notes','Notes']];
+const COLS=[['title','Title'],['author','Author'],['status','Status'],['cat','Category'],['genre','Genre'],['pages','Pages',1],['year','Year published',1],['date','Date read'],['rating','Rating',1],['by','Recommended by'],['dateRec','Date recommended'],['readBy','Discussion month'],['place','Meeting place'],['group','Groups'],['review','Review link'],['notes','Notes']];
 const DISPS=[['cards','Book Details'],['table','Table'],['summary','Summary']];
 const stPill=(s,g)=>`<span class="pill ${s==='want'?'sw':'sr'}">${g?esc(g)+' · ':''}${STL[s]}</span>`;
 // Page hooks for status. index.html overrides them (per-group status + filters); these defaults suit group.html,
@@ -172,7 +172,7 @@ const summaryHtml=(items,pr)=>['want','read',''].map(st=>{const it=items.filter(
     it.map(b=>`<div class="sr1" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><span class="m">${[b.author,b.cat,pr&&b.year].filter(Boolean).map(x=>` · ${esc(x)}`).join('')}</span><span class="p">${b.pages?esc(b.pages)+' pages':''}</span></div>`).join('')+'</div>'}).join('');
 function cell(b,k,pr){const v=k==='group'?gsOf(b).join(', '):b[k];
   if(k==='status')return BV.stCell(b);
-  if(k==='date'||k==='dateRec')return v?fmtDate(v):'';
+  if(k==='date'||k==='dateRec'||k==='readBy')return v?fmtDate(v):'';
   if(k==='rating')return v?`<span class="stars">${'★'.repeat(v)}</span>`:'';
   if(k==='review')return /^https?:\/\/\S+$/i.test(v||'')?(pr?`<span style="overflow-wrap:anywhere">${esc(v)}</span>`:`<a href="${esc(v)}" target="_blank" rel="noopener">Review ↗</a>`):'';
   if(k==='notes')return esc(!pr&&(v||'').length>90?v.slice(0,90).replace(/\s+\S*$/,'')+'…':v);
@@ -191,7 +191,8 @@ const cardHtml=(b,pr)=>`
           ${b.genre?`<span class="pill">${esc(b.genre)}</span>`:''}
           ${b.pages?`<span class="pill">${esc(b.pages)} pages</span>`:''}${b.year?`<span class="pill">${esc(b.year)}</span>`:''}
           ${b.status==='read'&&b.date?`<span class="pill">${fmtDate(b.date)}</span>`:''}
-          ${b.readBy&&(b.status==='want'||Object.values(b.gst||{}).includes('want'))?`<span class="pill">To read ${fmtDate(b.readBy)}</span>`:''}
+          ${b.readBy&&(b.status==='want'||Object.values(b.gst||{}).includes('want'))?`<span class="pill">Discuss ${fmtDate(b.readBy)}</span>`:''}
+          ${b.place&&(b.status==='want'||Object.values(b.gst||{}).includes('want'))?`<span class="pill">Meet at ${esc(b.place)}</span>`:''}
           ${b.rating?`<span class="stars">${'★'.repeat(b.rating)}</span>`:''}
           ${recPill({rec:b.by,dateRec:b.dateRec})}${addedByHtml(b.addedBy)}
         </div>
@@ -271,7 +272,7 @@ function printBooks(items,head,titles,mode,cols=COLS){
   setTimeout(()=>window.print(),50);
 }
 // Self-update: home-screen copies cache old files, so reload once when a newer version.txt is published.
-const APPV='20261227a';
+const APPV='20261227b';
 const checkV=()=>fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();
   if(v&&v!==APPV&&sessionStorage.getItem('cbv')!==v){sessionStorage.setItem('cbv',v);location.reload()}}).catch(()=>{});
 checkV();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkV()});
