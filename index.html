@@ -165,7 +165,7 @@
 <dialog id="dlg"><form id="f" method="dialog" autocomplete="off"></form></dialog>
 <dialog id="sh" class="sm"></dialog>
 <div id="pv"></div>
-<script src="common.js?v=20261227c"></script>
+<script src="common.js?v=20261227d"></script>
 
 <script>
 const KEY='carol-books-v1',VKEY='carol-books-view';
@@ -218,7 +218,8 @@ const STOP=new Set(['the','a','an','of','and']);
 // month (full or old YYYY-MM date) or a want book whose "Month to read" (b.readBy 'YYYY-MM') is that month.
 const MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const monY=v=>/^\d{4}$/.test(v.monY||'')?v.monY:String(new Date().getFullYear()),monOf=v=>`${monY(v)}-${v.monM}`;
-const inMon=(b,m)=>hasSt(b,'read')&&!!b.date&&(b.date===m||b.date.startsWith(m+'-'))||hasSt(b,'want')&&b.readBy===m;
+// Carol 12/27: Discussion month filter matches only Want to read books (for the filtered group, if one is set), never read ones.
+const inMon=(b,m,v=view)=>(v.group?gstOf(b,v.group)==='want':hasSt(b,'want'))&&b.readBy===m;
 function matches(b,v=view){
   if(v.status&&(v.group?!gsOf(b).includes(v.group)||gstOf(b,v.group)!==v.status:!hasSt(b,v.status)))return false;
   if(v.group&&!gsOf(b).includes(v.group))return false;
@@ -226,13 +227,13 @@ function matches(b,v=view){
   if(v.pubQ&&/^\d{3,4}$/.test(v.pubY)){const y=parseInt(b.year);if(!y||!(v.pubQ==='before'?y<+v.pubY:v.pubQ==='after'?y>+v.pubY:y===+v.pubY))return false}
   if(v.recQ&&v.recD){if(!b.dateRec||!cmp(b.dateRec,v.recQ,v.recD))return false}
   if(v.readQ&&v.readD){if(!b.date||!cmp(b.date,v.readQ,v.readD))return false}
-  if(/^\d\d$/.test(v.monM||'')&&!inMon(b,monOf(v)))return false;
+  if(/^\d\d$/.test(v.monM||'')&&!inMon(b,monOf(v),v))return false;
   // Search = every typed word starts a word in her own fields (title, author, recommended by, group, genre, notes).
   // Not the auto-filled blurb, and not mid-word: "Land" must not match "island" in a description (Carol 11/8).
   // Little words ("The City of Thieves") are ignored unless they're all she typed — titles are stored without them.
   const qa=fold(v.q||'').split(/\s+/).filter(Boolean),qn=qa.filter(q=>!STOP.has(q.replace(/[^a-z0-9]/g,''))),qs=qn.length?qn:qa;if(!qs.length)return true;
   // Carol 12/27: discussion month + year ("March 2027") and meeting place are searchable too.
-  const dm=/^\d{4}-\d{2}$/.test(b.readBy||'')?MN[+b.readBy.slice(5)-1]+' '+b.readBy.slice(0,4):'';
+  const dm=hasSt(b,'want')&&/^\d{4}-\d{2}$/.test(b.readBy||'')?MN[+b.readBy.slice(5)-1]+' '+b.readBy.slice(0,4):'';
   const ws=fold([b.title,b.author,b.by,...gsOf(b),b.genre,b.notes,dm,b.place].join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
   return qs.every(q=>ws.some(w=>w.startsWith(q.replace(/[^a-z0-9]/g,''))));
 }
@@ -242,7 +243,7 @@ function describe(v=view){
   if(v.pubQ&&v.pubY)p.push(`published ${v.pubQ} ${v.pubY}`);
   if(v.recQ&&v.recD)p.push(`recommended ${v.recQ} ${fmtDate(v.recD)}`);
   if(v.readQ&&v.readD)p.push(`read ${v.readQ} ${fmtDate(v.readD)}`);
-  if(/^\d\d$/.test(v.monM||''))p.push(`month ${MN[v.monM-1]} ${monY(v)}`);
+  if(/^\d\d$/.test(v.monM||''))p.push(`discussion month ${MN[v.monM-1]} ${monY(v)}`);
   if(v.cat)p.push(v.cat);
   if(v.q)p.push(`“${v.q}”`);
   return p.join(' · ');
@@ -278,7 +279,7 @@ function filterPanel(){
     <div class="fi"><span>Published</span><div>${sel('fpq',Q(['before','in','after']),view.pubQ)}<input class="fpy" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(view.pubY)}"></div></div>
     <div class="fi"><span>Recommended</span><div>${sel('frq',Q(DQ),view.recQ)}<input class="frd" type="date" value="${esc(view.recD)}"></div></div>
     <div class="fi"><span>Date read</span><div>${sel('fdq',Q(DQ),view.readQ)}<input class="fdd" type="date" value="${esc(view.readD)}"></div></div>
-    <div class="fi"><span>Month</span><div>${sel('fmm',[['','any'],...MN.map((m,i)=>[String(i+1).padStart(2,'0'),m])],view.monM)}<input class="fmy" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(view.monY)}"></div></div>
+    <div class="fi"><span>Discussion month</span><div>${sel('fmm',[['','any'],...MN.map((m,i)=>[String(i+1).padStart(2,'0'),m])],view.monM)}<input class="fmy" inputmode="numeric" maxlength="4" placeholder="year" value="${esc(view.monY)}"></div></div>
     <label class="fi"><span>Genre</span><select class="fc"><option value="">any</option>${Object.entries(GENRES).map(([c,gs])=>`<optgroup label="${c}"><option value="${c}"${view.cat===c?' selected':''}>All ${c.toLowerCase()}</option>${gs.map(g=>`<option${view.cat===g?' selected':''}>${g}</option>`).join('')}</optgroup>`).join('')}</select></label>
     ${n?'<button type="button" class="fclr">Clear</button>':''}
   </div>`;
