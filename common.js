@@ -150,7 +150,7 @@ const DISPS=[['cards','Book Details'],['table','Table'],['summary','Summary']];
 const stPill=(s,g)=>`<span class="pill ${s==='want'?'sw':'sr'}">${g?esc(g)+' · ':''}${STL[s]}</span>`;
 // Page hooks for status. index.html overrides them (per-group status + filters); these defaults suit group.html,
 // where each book has one status for that group, or none (books added by members) → no pill, "Other books" in Summary.
-const BV={stOf:b=>okSt(b.status)?b.status:'',stPills:b=>okSt(b.status)?stPill(b.status):'',stCell:b=>STL[b.status]||''};
+const BV={place:b=>b.place||'',stOf:b=>okSt(b.status)?b.status:'',stPills:b=>okSt(b.status)?stPill(b.status):'',stCell:b=>STL[b.status]||''};
 // Author sort key = last name of the first author (Carol 11/12), then the full name: "Erik Larson" → "larson erik larson".
 // Handles "Last, First", co-authors (and / & / ; / comma lists) and suffixes (Jr., III).
 const SUFX=/^(jr|sr|ii|iii|iv|phd|md)\.?$/i;
@@ -161,7 +161,7 @@ function lastKey(a){a=String(a||'').trim();if(!a)return null;
   return (last+' '+a).toLowerCase()}
 // Sort for every display (Carol 11/12 "Sort by"); d.k = column key, d.dir = 1 A→Z / oldest first, -1 reversed. Ties → title.
 function sortBy(items,d,cols=COLS){const c=cols.find(c=>c[0]===d.k);if(!c)return items;const[k,,num]=c;
-  const val=b=>{const v=k==='group'?gsOf(b).join(', '):k==='status'?BV.stOf(b):b[k];if(k==='author')return lastKey(v);return num?(parseFloat(v)||null):String(v??'').trim().toLowerCase()||null};
+  const val=b=>{const v=k==='group'?gsOf(b).join(', '):k==='status'?BV.stOf(b):k==='place'?BV.place(b):b[k];if(k==='author')return lastKey(v);return num?(parseFloat(v)||null):String(v??'').trim().toLowerCase()||null};
   const ti=b=>String(b.title||'').trim().toLowerCase();
   return items.sort((a,b)=>{const x=val(a),y=val(b);if(x===null||y===null)return x===y?ti(a).localeCompare(ti(b)):x===null?1:-1;   // blanks always last
     return (num?x-y:x.localeCompare(y))*d.dir||ti(a).localeCompare(ti(b))})}
@@ -170,7 +170,7 @@ const summaryHtml=(items,pr)=>['want','read',''].map(st=>{const it=items.filter(
   const pgs=it.reduce((t,b)=>t+(parseInt(b.pages)||0),0);
   return `<div class="sh2">${STL[st]||'Other books'} <span>${it.length} book${it.length===1?'':'s'}${pgs?` · ${pgs.toLocaleString()} pages`:''}</span></div><div class="sl">`+
     it.map(b=>`<div class="sr1" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><span class="m">${[b.author,b.cat,pr&&b.year].filter(Boolean).map(x=>` · ${esc(x)}`).join('')}</span><span class="p">${b.pages?esc(b.pages)+' pages':''}</span></div>`).join('')+'</div>'}).join('');
-function cell(b,k,pr){const v=k==='group'?gsOf(b).join(', '):b[k];
+function cell(b,k,pr){const v=k==='group'?gsOf(b).join(', '):k==='place'?BV.place(b):b[k];
   if(k==='status')return BV.stCell(b);
   if(k==='date'||k==='dateRec'||k==='readBy')return v?fmtDate(v):'';
   if(k==='rating')return v?`<span class="stars">${'★'.repeat(v)}</span>`:'';
@@ -192,7 +192,7 @@ const cardHtml=(b,pr)=>`
           ${b.pages?`<span class="pill">${esc(b.pages)} pages</span>`:''}${b.year?`<span class="pill">${esc(b.year)}</span>`:''}
           ${b.status==='read'&&b.date?`<span class="pill">${fmtDate(b.date)}</span>`:''}
           ${b.readBy&&(b.status==='want'||Object.values(b.gst||{}).includes('want'))?`<span class="pill">Discuss ${fmtDate(b.readBy)}</span>`:''}
-          ${b.place&&(b.status==='want'||Object.values(b.gst||{}).includes('want'))?`<span class="pill">Meet at ${esc(b.place)}</span>`:''}
+          ${BV.place(b)&&(b.status==='want'||Object.values(b.gst||{}).includes('want'))?`<span class="pill">Meet at ${esc(BV.place(b))}</span>`:''}
           ${b.rating?`<span class="stars">${'★'.repeat(b.rating)}</span>`:''}
           ${recPill({rec:b.by,dateRec:b.dateRec})}${addedByHtml(b.addedBy)}
         </div>
@@ -272,7 +272,7 @@ function printBooks(items,head,titles,mode,cols=COLS){
   setTimeout(()=>window.print(),50);
 }
 // Self-update: home-screen copies cache old files, so reload once when a newer version.txt is published.
-const APPV='20261227d';
+const APPV='20261227e';
 const checkV=()=>fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{v=v.trim();
   if(v&&v!==APPV&&sessionStorage.getItem('cbv')!==v){sessionStorage.setItem('cbv',v);location.reload()}}).catch(()=>{});
 checkV();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkV()});

@@ -165,7 +165,7 @@
 <dialog id="dlg"><form id="f" method="dialog" autocomplete="off"></form></dialog>
 <dialog id="sh" class="sm"></dialog>
 <div id="pv"></div>
-<script src="common.js?v=20261227d"></script>
+<script src="common.js?v=20261227e"></script>
 
 <script>
 const KEY='carol-books-v1',VKEY='carol-books-view';
@@ -234,7 +234,7 @@ function matches(b,v=view){
   const qa=fold(v.q||'').split(/\s+/).filter(Boolean),qn=qa.filter(q=>!STOP.has(q.replace(/[^a-z0-9]/g,''))),qs=qn.length?qn:qa;if(!qs.length)return true;
   // Carol 12/27: discussion month + year ("March 2027") and meeting place are searchable too.
   const dm=hasSt(b,'want')&&/^\d{4}-\d{2}$/.test(b.readBy||'')?MN[+b.readBy.slice(5)-1]+' '+b.readBy.slice(0,4):'';
-  const ws=fold([b.title,b.author,b.by,...gsOf(b),b.genre,b.notes,dm,b.place].join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
+  const ws=fold([b.title,b.author,b.by,...gsOf(b),b.genre,b.notes,dm,placeOf(b)].join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
   return qs.every(q=>ws.some(w=>w.startsWith(q.replace(/[^a-z0-9]/g,''))));
 }
 function describe(v=view){
@@ -256,6 +256,9 @@ const saveDisp=()=>localStorage.setItem('carol-books-disp',JSON.stringify(disp))
 const shown=()=>{const it=recentRec(db.books.filter(b=>matches(b)));return sortBy(it,disp)};
 // Status hooks for the shared renderers (common.js): per-group status, following the Group / Status filters.
 BV.stOf=b=>stOf(b);
+// Meeting place (Carol 12/27): the book's own, else "Where it meets" of a group it's Want to read for (92nd St Y, EPIC → Zoom).
+const whereOf=n=>((db.groups.find(g=>g.name===n&&g.where)||{}).where||'');
+const placeOf=b=>b.place||gsOf(b).filter(g=>gstOf(b,g)==='want').map(whereOf).find(Boolean)||'';BV.place=placeOf;
 BV.stCell=b=>{const gs=gsOf(b);return view.group&&gs.includes(view.group)?STL[gstOf(b,view.group)]:gs.length?gs.map(g=>`${esc(g)} · ${STL[gstOf(b,g)]}`).join(', '):STL[b.status]||''};
 function setView(v,name=''){view={...BLANK,...v};viewName=name;saveView();syncControls();render()}
 function syncControls(){
@@ -307,7 +310,7 @@ function render(keepOpen,refocus){
     L.classList.remove('selm');
     L.innerHTML=db.groups.length?db.groups.map(g=>{
       const recs=db.books.filter(b=>gsOf(b).includes(g.name)).length;
-      return `<div class="card" data-id="${g.id}"><div class="t">${esc(g.name)}</div>${g.members?`<div class="a">${esc(g.members)}</div>`:''}<div class="meta">${g.meets?`<span class="pill">${esc(g.meets)}</span>`:''}<span class="pill">${recs} book${recs===1?'':'s'}</span>${g.token?'<span class="pill sh">Shared</span>':''}</div>${g.notes?`<div class="note">${link(g.notes)}</div>`:''}<div class="gact">${g.token?'<button type="button" class="open">Shared list</button>':''}<button type="button" class="share">Share link</button></div></div>`}).join('')
+      return `<div class="card" data-id="${g.id}"><div class="t">${esc(g.name)}</div>${g.members?`<div class="a">${esc(g.members)}</div>`:''}<div class="meta">${g.meets?`<span class="pill">${esc(g.meets)}</span>`:''}${g.where?`<span class="pill">${esc(g.where)}</span>`:''}<span class="pill">${recs} book${recs===1?'':'s'}</span>${g.token?'<span class="pill sh">Shared</span>':''}</div>${g.notes?`<div class="note">${link(g.notes)}</div>`:''}<div class="gact">${g.token?'<button type="button" class="open">Shared list</button>':''}<button type="button" class="share">Share link</button></div></div>`}).join('')
       :`<div class="empty">No book groups yet.<br>Tap + to add one.</div>`;
   }else{
     const items=shown(),n=db.books.length;selPrune(db.books);
@@ -365,6 +368,7 @@ function edit(eid,pre){
       <label>Name</label><input name="name" required value="${esc(it.name)}">
       <label>Members</label><input name="members" value="${esc(it.members)}" placeholder="Sue, Linda, Mark…">
       <label>When it meets</label><input name="meets" value="${esc(it.meets)}" placeholder="2nd Tuesday">
+      <label>Where it meets</label><input name="where" maxlength="120" value="${esc(it.where||'')}" placeholder="e.g. Zoom">
       <label>Notes</label><textarea name="notes">${esc(it.notes)}</textarea>`;
   }else{
     // Month to read (Carol 12/2): b.readBy 'YYYY-MM', shown while the book is Want to read (in any of its groups).
@@ -396,6 +400,7 @@ function edit(eid,pre){
     gw.innerHTML=st.groups.map(g=>`<div class="gsr" data-g="${esc(g)}"><span>${esc(g)}</span><div class="seg">${['read','want'].map(s=>`<button type="button" data-s="${s}" class="${st.gst[g]===s?'on':''}">${STL[s]}</button>`).join('')}</div></div>`).join('');
     f.querySelector('.stw').hidden=!!st.groups.length;f.querySelectorAll('.st button').forEach(x=>x.classList.toggle('on',x.dataset.s===st.status));
     f.querySelector('.tr').hidden=!(st.groups.length?st.groups.some(g=>st.gst[g]==='want'):st.status==='want');
+    const pl=f.querySelector('[name=place]');if(pl&&(!pl.value||pl.value===f._autoPl)){const w=st.groups.filter(g=>st.gst[g]==='want').map(whereOf).find(Boolean)||'';pl.value=w;f._autoPl=w}
     const rd=f.querySelector('.rd'),di=f.querySelector('[name=date]'),o=overall();if(rd.hidden!==(o!=='read')){rd.hidden=o!=='read';if(o==='read'&&!di.value)di.value=today()}};
   f.querySelectorAll('.st button').forEach(b=>b.onclick=()=>{st.status=b.dataset.s;refresh();
     const dr=f.querySelector('[name=dateRec]');if(!eid&&st.status==='want'&&!dr.value)dr.value=today()});
