@@ -113,7 +113,7 @@
 </head>
 <body>
 <header>
-  <h1 id="gname">Book group</h1>
+  <div style="display:flex;align-items:baseline;gap:8px"><h1 id="gname" style="flex:1">Book group</h1><button type="button" id="rfb" onclick="location.reload()" style="border:1px solid var(--line);background:var(--card);color:var(--acc2);padding:6px 12px;border-radius:99px;font-size:14px">Refresh</button></div>
   <div class="sub">Shared book list</div>
   <input id="q" type="search" placeholder="Search title, author, person…">
 </header>
@@ -121,7 +121,7 @@
 <div id="pv"></div>
 <button class="fab" id="add" aria-label="Add a book" hidden>+</button>
 <dialog id="dlg"><form id="f" method="dialog" autocomplete="off"></form></dialog>
-<script src="common.js?v=20261227b"></script>
+<script src="common.js?v=20261227c"></script>
 <script>
 const LKEY='carol-books-group';
 const me=JSON.parse(localStorage.getItem(LKEY)||'null')||{name:'',mine:{}};
